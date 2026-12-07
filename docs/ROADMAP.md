@@ -1,0 +1,43 @@
+# SysTrack upgrade roadmap
+
+SysTrack is a small Linux resource monitor. Keep the Bash entry point, CPU and RAM monitoring, disk and network reporting, uptime, email alerts, and support for scheduled runs.
+
+## Baseline review
+
+- [SysTrack.sh]: Email input loops on EOF. Unattended runs can hang.
+- [SysTrack.sh]: CPU, RAM, disk, and network reads depend on fragile text fields. Reports can contain wrong or empty values.
+- [SysTrack.sh]: Disk alerts are built in a pipeline subshell. The mail step loses them.
+- [SysTrack.sh]: The script logs mail success after a failed send. Operators get false status.
+- [SysTrack.sh]: Log rotation runs without a lock or retention limit. Runs can race and backups can fill the disk.
+- [SysTrack.sh]: Each run appends another cron entry. The job can point to the wrong path and prompt for input.
+- [README.md]: Setup ends inside a code block and omits Linux tool requirements. Users lack a complete setup path.
+- [.github/workflows]: The repo has no automated checks. Regressions can slip through.
+
+## Steps and acceptance checks
+
+| Step | Work | Acceptance checks |
+| --- | --- | --- |
+| 0. Review and map | Inspect all tracked files, note defects, record the supported scope and checkpoints. | Syntax check the current script and verify the remote starting point. |
+| 1. Test foundation | Make the script executable with LF endings, add Linux checks, and repair setup docs. | Run the same checks locally and in CI. Confirm the executable bit and line endings. |
+| 2. Reports and alerts | Use stable Linux metric sources, add noninteractive options, report collection failures, and fix alert generation and handoff. | Exercise metric fixtures, exact thresholds, disk alerts, failed dependencies, mail exit codes, and a live Linux run. |
+| 3. Log reliability | Lock append and rotation, cap backups, and preserve the default log and existing backups. | Exercise rollover, backup retention, concurrent writes, and write failures. |
+| 4. Cron management | Make installation and removal explicit and repeatable. Preserve other entries and handle paths safely. | Exercise install, reinstall, removal, existing jobs, paths with special characters, and scheduler failures. |
+| 5. Final review | Review all code and docs, run the full suite, score the result, and fix any remaining gaps. | Verify the pushed revision and CI. Record what was exercised locally, what ran in CI, and any external integration still unverified. |
+
+For each step, run its checks, update the docs with the result, commit, push, and verify the remote revision before moving on. Wait for CI once checks are available. Repeat the final review, fixes, and checks until the evidence supports a score above 95/100.
+
+## Scorecard
+
+| Area | Points |
+| --- | ---: |
+| Metric accuracy and failure handling | 30 |
+| CLI and alert behavior | 20 |
+| Log integrity and retention | 15 |
+| Scheduling and migration | 15 |
+| Tests, CI, and documentation | 20 |
+
+Subtract points for uncovered failures or gaps in verification. A total above 95 requires passing the automated gates and a live Linux report. Record external mail delivery and cron daemon checks separately so the score can be verified.
+
+## Checkpoints
+
+- Step 0. The committed Bash script passed `bash -n`. The remote `main` matched the local baseline `991e0db`.
