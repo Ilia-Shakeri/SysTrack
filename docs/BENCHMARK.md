@@ -15,4 +15,4 @@ Ubuntu 24.04 under WSL2, x86-64, 20 samples per mode.
 | Text report and log append | 1.069 s | 1.073 s |
 | JSON report, log append, and history write | 1.168 s | 1.170 s |
 
-The peak child resident set size across both runs was 16,512 KiB. The shelf of samples includes the normal one-second CPU measurement. p95 uses the nearest-rank sample. The numbers describe this setup and workload. Rerun the script to measure another machine, storage device, or history size.
+The peak child resident set size across both runs was 16,512 KiB. Each sample includes the normal one-second CPU measurement. p95 uses the nearest-rank sample. The numbers describe this setup and workload. Rerun the script to measure another machine, storage device, or history size.

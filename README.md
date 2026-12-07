@@ -26,8 +26,8 @@ Reports go to the terminal and `~/SysTrack.log`.
 On Debian or Ubuntu, grab the `.deb` and its SHA-256 checksum from the [latest release](https://github.com/Ilia-Shakeri/SysTrack/releases/latest). In the download folder, verify the checksum and install the package.
 
 ```bash
-sha256sum --check systrack_1.0.1_all.deb.sha256
-sudo apt install ./systrack_1.0.1_all.deb
+sha256sum --check systrack_1.1.0_all.deb.sha256
+sudo apt install ./systrack_1.1.0_all.deb
 systrack --version
 systrack
 ```
@@ -157,6 +157,8 @@ Load the [alert rules](observability/alerts.yml) in Prometheus and name the Node
 
 The [local lab](docs/LAB.md) starts SysTrack, Grafana, Prometheus, and a local mail inbox from a source checkout. Trigger an alert and watch the recovery arrive without changing your host settings.
 
+![Actual Grafana lab showing report age, duration, health, CPU, RAM, and disk metrics](assets/grafana-lab.png)
+
 ## Exit codes
 
 | Code | Meaning |
@@ -181,7 +183,7 @@ bash tests/check.sh
 
 The local suite needs Python 3 and ShellCheck. It covers live Linux reporting, failure paths, concurrent log writes, and schedule generation. [GitHub Actions](https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml) also installs, runs, and removes a job with a real cron daemon on Ubuntu.
 
-The [benchmark](docs/BENCHMARK.md) records measured p95 time and peak memory for text reports and JSON reports with SQLite history.
+The [case study](docs/CASE-STUDY.md) shows how a disk timeout turned a stuck run into a partial report with a clear failure status. The [benchmark](docs/BENCHMARK.md) records p95 time and peak memory for routine reports. The [package verification guide](docs/ENGINEERING.md#package-provenance) shows how to verify the signed build.
 
 ## License
 

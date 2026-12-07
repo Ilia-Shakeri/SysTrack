@@ -89,13 +89,15 @@ Actual Whiptail screenshots from an isolated Ubuntu container replace the old re
 
 ## Operations upgrade
 
-1. Diagnose the local setup with a read-only doctor command.
-2. Exercise slow tools, full logs, and interrupted writes.
-3. Read CPU and memory limits from cgroup v2.
-4. Ship and test Prometheus alert rules.
-5. Test Debian and Ubuntu on x86-64 and ARM64.
-6. Measure run time and memory with a local benchmark.
-7. Export a redacted support report.
-8. Attest the released Debian package.
-9. Run a local demo lab with real alert delivery.
-10. Document a measured engineering case study and publish the release.
+| Step | Change | Checkpoint |
+| --- | --- | --- |
+| 1 | Read-only `--doctor` | Log readiness and private path test in `b7d5efe`. |
+| 2 | Collector deadlines and failed log writes | Timeout, file size limit, and interrupted-write tests in `7c7a19d`. |
+| 3 | cgroup v2 sampling | Nested limit tests and a live capped container in `39fded0`. |
+| 4 | Prometheus rules | Firing and recovery tests with promtool in `2eecb4e`. |
+| 5 | Four-platform matrix | Debian and Ubuntu package lifecycle on x86-64 and ARM64 in `fdbb720`. |
+| 6 | [Benchmark](BENCHMARK.md) | Forty measured samples and a CLI smoke check in `7085b6e`. |
+| 7 | Redacted support reports | Privacy, permissions, and overwrite checks in `881ee01`. |
+| 8 | Package provenance | Signed test package verified with GitHub Actions in `f3f7e3a`. |
+| 9 | [Local lab](LAB.md) | Live scrape, dashboard, SMTP alert, and recovery in `c4f85fa`. |
+| 10 | [Case study](CASE-STUDY.md) and v1.1.0 | Three before-and-after runs, clean package, and a live Grafana screenshot. |
