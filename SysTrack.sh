@@ -1,144 +1,232 @@
-#!/bin/bash
+#!/usr/bin/env bash
 
-#Welcome message
-echo "Welcome to my System Resource Monitoring script."
+usage() {
+    cat <<'EOF'
+Usage: SysTrack.sh [options]
 
-#Email validation loop
-while true; do
-	read -p "Please enter your email: " Email
-	if [[ "$Email" =~ ^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$ ]]; then
-		break
-	else
-		printf "\U274C Error: Invalid email format! Please try again.\n"
-	fi
-done
+Print one Linux resource report and append it to the log.
 
-clear
+  --email ADDRESS          Send alerts to this address when a limit is exceeded
+  --cpu-limit PERCENT      CPU limit (default 80)
+  --ram-limit PERCENT      RAM limit (default 80)
+  --disk-limit PERCENT     Per-filesystem limit (default 80)
+  --log FILE               Log path (default ~/SysTrack.log)
+  -h, --help               Show this help
 
-#Check if log file exists, create it if it doesn't
-Log_file="$HOME/SysTrack.log"
-
-if [ ! -f "$Log_file" ]; then
-	touch "$Log_file"
-	if [ $? -ne 0 ]; then
-        	echo "Error: Failed to create log file."
-        	exit 1
-	fi
-fi 
-
-# Rotate log file if it exceeds 10MB
-Log_file_size=$(stat -c%s "$Log_file")
-Max_size=$((10 * 1024 * 1024))
-
-if [ "$Log_file_size" -ge "$Max_size" ]; then
-	mv "$Log_file" "${Log_file}_$(date '+%Y%m%d%H%M%S').bak"
-	if [ $? -ne 0 ]; then
-        	echo "Error: Failed to rotate log file."
-        	exit 1
-	fi
-	touch "$Log_file"
-	if [ $? -ne 0 ]; then
-        	echo "Error: Failed to create new log file after rotation."
-        	exit 1
-	fi
-fi
-
-# Function to log messages
-log() {
-    local message="$1"
-    echo -e "$message" >&3
+Exit codes: 0 report complete, 1 metric or log failure, 2 usage error,
+            3 mail handoff failed.
+EOF
 }
 
-# Open log file for appending
-exec 3>>"$Log_file"
-if [ $? -ne 0 ]; then
-        echo "Error: Failed to create new log file after rotation."
-        exit 1
-fi
+error() {
+    printf 'SysTrack: %s\n' "$1" >&2
+}
 
-#log the current date and time
-log "\U1F4C5 Today is: $(date '+%H:%M:%S %A, %d %B %Y')"
+valid_limit() {
+    [[ $1 =~ ^([0-9]{1,2}|100)(\.[0-9]{1,2})?$ ]] &&
+        awk -v value="$1" 'BEGIN { exit !(value <= 100) }'
+}
 
-log "=============================="
+valid_email() {
+    local address=$1 local_part=${1%@*}
+    local pattern='^[A-Za-z0-9_%+-]+(\.[A-Za-z0-9_%+-]+)*@([A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$'
+    [[ $address != -* && ${#address} -le 254 && ${#local_part} -le 64 && $address =~ $pattern ]]
+}
 
-#define resource usage limits
-CPU_limit=80
-RAM_limit=80
-DISK_limit=80
+collect_cpu() {
+    local stat_file=$1 before after
+    read -r before < "$stat_file" && sleep 1 && read -r after < "$stat_file" || return 1
+    awk -v before="$before" -v after="$after" 'BEGIN {
+        if (split(before, old) < 5 || split(after, now) < 5 || old[1] != "cpu" || now[1] != "cpu") exit 1
+        for (i = 2; i <= 9; i++) {
+            if (old[i] == "" && now[i] == "" && i > 5) continue
+            if (old[i] !~ /^[0-9]+$/ || now[i] !~ /^[0-9]+$/) exit 1
+            delta = now[i] - old[i]
+            # Linux can report a smaller iowait counter in the next sample.
+            if (i == 6 && delta < 0) delta = 0
+            if (delta < 0) exit 1
+            total += delta
+            if (i == 5 || i == 6) idle += delta
+        }
+        if (total <= 0) exit 1
+        printf "%.2f\n", 100 * (total - idle) / total
+    }'
+}
 
-#calculate CPU usage
-CPU_idle=$(top -bn1 | grep "Cpu(s)" | tr -s ' ' | cut -d ' ' -f 8 )
-CPU_usage=$(echo "100 - $CPU_idle" | bc)
-log "CPU Usage: $CPU_usage%"
-log "=============================="
+collect_ram() {
+    awk '
+        $1 == "MemTotal:" { total = $2 }
+        $1 == "MemAvailable:" { available = $2 }
+        END {
+            if (total !~ /^[0-9]+$/ || available !~ /^[0-9]+$/ || total <= 0 || available > total) exit 1
+            printf "%.2f\n", 100 * (total - available) / total
+        }
+    ' "$1"
+}
 
-#calculate RAM usage
-MEM_total=$(free -m | grep Mem | tr -s ' ' | cut -d ' ' -f 2)
-MEM_used=$(free -m | grep Mem | tr -s ' ' | cut -d ' ' -f 3)
-MEM_usage=$(echo "scale=2; ($MEM_used/$MEM_total)*100" | bc)
-log "RAM Usage: $MEM_usage%"
-log "=============================="
+collect_disks() {
+    df -k --output=size,used,pcent,target -x tmpfs -x devtmpfs -x squashfs -x iso9660 |
+        awk '
+            NR == 1 { next }
+            {
+                if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+%$/ || NF < 4) exit 1
+                total = $1; used = $2; percent = $3
+                sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+%[[:space:]]+/, "")
+                printf "%s\t%s\t%s\t%s\n", percent, total, used, $0
+                found = 1
+            }
+            END { if (!found) exit 1 }
+        '
+}
 
-#show Disk usage
-log "Disk Usage: Total  Used  Usage"
-df -h | grep '^/dev/' | tr -s ' ' | cut -d ' ' -f 1,2,3,5 | while read -r partition total used usage; do
-	usage_percent=$(echo $usage | tr -d '%')
-	log "$partition   $total   $used   $usage"
-done
-log "=============================="
-
-#calculate Network usage
-Interface=$(ip route | grep default | tr -s ' ' | cut -d ' ' -f 5)
-Download_MB=$(($(cat /sys/class/net/$Interface/statistics/rx_bytes) / 1024 / 1024))
-Upload_MB=$(($(cat /sys/class/net/$Interface/statistics/tx_bytes) / 1024 / 1024))
-log "Network Usage ($Interface):"
-log "\U2B07 Download:   $Download_MB MB"
-log "\U2B06 Upload:     $Upload_MB MB"
-log "============================="
-
-#show Uptime stats
-log "Uptime:"
-log "$(uptime -p)"
-log "============================="
-
-#check if any limits are exceeded and send an email if they are
-Email_content=""
-
-#check cpu usage limit
-if (( $(echo "$CPU_usage > $CPU_limit" | bc -l ) )); then
-	Email_content+="CPU usage is at $CPU_usage%, which is above the limit of $CPU_limit%.\n"
-fi
-
-#check ram usage limit
-if (( $(echo "$MEM_usage > $RAM_limit" | bc -l ) )); then                                                  
-	Email_content+="RAM usage is at $MEM_usage%, which is above the limit of $RAM_limit%.\n"
-fi
-
-#check disk usage limit
-df -h | grep '^/dev/' | tr -s ' ' | cut -d ' ' -f 1,5 | while read -r partition usage; do
-    usage_percent=$(echo $usage | tr -d '%')
-    if (( usage_percent > DISK_limit )); then
-        Email_content+="Disk usage for $partition is at $usage, which is above the limit of $DISK_limit%.\n"
+collect_network() {
+    local net_root=$1 routes interface rx tx
+    routes=$(ip -o route show default) || return 1
+    if [[ -z $routes ]]; then
+        routes=$(ip -o -6 route show default) || return 1
     fi
-done
+    interface=$(awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i+1); exit } }' <<< "$routes") || return 1
+    if [[ -z $interface ]]; then
+        printf 'No default interface\n'
+        return 0
+    fi
+    [[ $interface != */* && $interface != . && $interface != .. ]] || return 1
+    read -r rx < "$net_root/$interface/statistics/rx_bytes" &&
+        read -r tx < "$net_root/$interface/statistics/tx_bytes" || return 1
+    [[ $rx =~ ^[0-9]+$ && $tx =~ ^[0-9]+$ ]] || return 1
+    awk -v rx="$rx" -v tx="$tx" -v interface="$interface" 'BEGIN {
+        printf "%s, received %.2f MiB, sent %.2f MiB (cumulative)\n", interface, rx/1048576, tx/1048576
+    }'
+}
 
-#send an alert email is any limits are exceeded
-if [ -n "$Email_content" ]; then
-    echo -e "Resource Usage Alert:\n\n$Email_content" | mail -s "System Resource Alert" "$Email"
-    log "Alert email sent to $Email."
-else
-    log "\U2705 All resource usage levels are within limits."
+collect_uptime() {
+    awk 'NR == 1 && $1 ~ /^[0-9]+([.][0-9]+)?$/ {
+        printf "%dd %02dh %02dm %02ds\n", int($1/86400), int($1/3600)%24, int($1/60)%60, int($1)%60
+        found = 1
+    } END { if (!found) exit 1 }' "$1"
+}
+
+is_over() {
+    awk -v value="${1%%%}" -v limit="$2" 'BEGIN { exit !(value > limit) }'
+}
+
+append_log() {
+    printf '%s\n\n' "$2" >> "$1"
+}
+
+run_report() {
+    local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
+    local timestamp value disks usage total used mount report status=0
+    local -a lines alerts=()
+    timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
+    lines=("SysTrack report $timestamp")
+
+    if value=$(collect_cpu /proc/stat); then
+        lines+=("CPU Usage: $value%")
+        if is_over "$value" "$cpu_limit"; then alerts+=("CPU usage $value% exceeds $cpu_limit%."); fi
+    else
+        lines+=('CPU Usage: Unavailable')
+        status=1
+    fi
+
+    if value=$(collect_ram /proc/meminfo); then
+        lines+=("RAM Usage: $value%")
+        if is_over "$value" "$ram_limit"; then alerts+=("RAM usage $value% exceeds $ram_limit%."); fi
+    else
+        lines+=('RAM Usage: Unavailable')
+        status=1
+    fi
+
+    lines+=('Disk Usage (KiB):')
+    if disks=$(collect_disks); then
+        while IFS=$'\t' read -r usage total used mount; do
+            lines+=("  $mount: $usage ($used / $total)")
+            if is_over "$usage" "$disk_limit"; then alerts+=("Disk usage for $mount is $usage and exceeds $disk_limit%."); fi
+        done <<< "$disks"
+    else
+        lines+=('  Unavailable')
+        status=1
+    fi
+
+    if value=$(collect_network /sys/class/net); then
+        lines+=("Network Usage: $value")
+    else
+        lines+=('Network Usage: Unavailable')
+        status=1
+    fi
+
+    if value=$(collect_uptime /proc/uptime); then
+        lines+=("Uptime: $value")
+    else
+        lines+=('Uptime: Unavailable')
+        status=1
+    fi
+
+    if ((${#alerts[@]})); then
+        lines+=("${alerts[@]}")
+        if [[ -z $email ]]; then
+            lines+=('Alert email disabled.')
+        elif printf '%s\n' "${alerts[@]}" | mail -s 'SysTrack resource alert' "$email"; then
+            lines+=('Alert accepted by local mail command.')
+        else
+            lines+=('Alert mail handoff failed.')
+            status=3
+        fi
+    elif (( status == 0 )); then
+        lines+=('All resource usage levels are within limits.')
+    fi
+
+    printf -v report '%s\n' "${lines[@]}"
+    report=${report%$'\n'}
+    if ! append_log "$log_file" "$report"; then
+        error "Could not write log: $log_file"
+        status=1
+    fi
+    printf '%s\n' "$report" || return 1
+    return "$status"
+}
+
+main() {
+    local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
+    local option tool
+    export LC_ALL=C
+    set -o pipefail
+
+    while (($#)); do
+        option=$1
+        case $option in
+            -h|--help) usage; return ;;
+            --email|--cpu-limit|--ram-limit|--disk-limit|--log)
+                if (($# < 2)) || [[ -z $2 ]]; then error "Missing value for $option"; return 2; fi
+                case $option in
+                    --email)
+                        if ! valid_email "$2"; then error 'Invalid email address'; return 2; fi
+                        email=$2 ;;
+                    --log) log_file=$2 ;;
+                    *)
+                        if ! valid_limit "$2"; then error "$option requires a percentage from 0 to 100"; return 2; fi
+                        case $option in
+                            --cpu-limit) cpu_limit=$2 ;;
+                            --ram-limit) ram_limit=$2 ;;
+                            --disk-limit) disk_limit=$2 ;;
+                        esac ;;
+                esac
+                shift 2 ;;
+            *) error "Unknown option: $option"; return 2 ;;
+        esac
+    done
+
+    if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
+    for tool in awk date df ip sleep; do
+        if ! command -v "$tool" > /dev/null; then error "Required command missing: $tool"; return 1; fi
+    done
+    if [[ -n $email ]] && ! command -v mail > /dev/null; then
+        error 'Mail command required with --email'
+        return 3
+    fi
+    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file"
+}
+
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+    main "$@"
 fi
-
-log "============================="
-
-#close the log file
-exec 3>&-
-
-# Show only new lines in the log file
-echo "New entries in log file:"
-tail -n 22 "$Log_file"
-
-# Write a cron job to run this script every 12 hours
-(crontab -l 2>/dev/null; echo "0 */12 * * * $HOME/SysTrack.sh") | crontab -
-echo "Cron job added to run this script every 12 hours."

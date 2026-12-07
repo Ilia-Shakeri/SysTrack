@@ -42,3 +42,4 @@ Subtract points for uncovered failures or gaps in verification. A total above 95
 
 - Step 0. The committed Bash script passed `bash -n`. The remote `main` matched the local baseline `991e0db`.
 - Step 1. `bash tests/check.sh` passed on Ubuntu 24.04. Git reported LF endings for the launcher. The `Linux checks` workflow runs the same gate on pushes and pull requests.
+- Step 2. Bash syntax, ShellCheck, and seven tests passed on Ubuntu 24.04. Coverage includes a live report, disk-only mail, threshold equality, malformed metrics, IPv6 fallback, and mail failure.
