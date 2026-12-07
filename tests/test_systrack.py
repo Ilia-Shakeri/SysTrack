@@ -111,6 +111,8 @@ class SysTrackTests(unittest.TestCase):
             ip() {
                 if [[ $2 == -6 ]]; then
                     printf '%s\n' 'default via 2001:db8::1 dev eth1 metric 100'
+                else
+                    printf '%s\n' 'blackhole default'
                 fi
             }
             collect_network "$1"
@@ -148,9 +150,32 @@ class SysTrackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result)
         self.assertIn("CPU Usage: Unavailable", result.stdout)
         self.assertNotIn("All resource usage levels", result.stdout)
+        result = self.report_fixture("return 75", cpu_failed=True)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("Alert mail handoff failed.", result.stdout)
+        self.assertIn("One or more metrics are unavailable", result.stderr)
 
-    def report_fixture(self, mail_result, disk_limit="80", cpu_failed=False):
+    def test_partial_disk_report_can_still_alert(self):
+        result = self.report_fixture("return 0", disk_result="return 1")
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("Some filesystem usage is unavailable.", result.stdout)
+        self.assertIn("/data archive: 90%", result.stdout)
+        self.assertIn("Alert accepted by local mail command.", result.stdout)
+
+    def test_missing_mail_still_writes_a_report(self):
+        result = self.report_fixture(None)
+        self.assertEqual(result.returncode, 3, result)
+        self.assertIn("Alert mail unavailable", result.stdout)
+        self.assertEqual(self.log.read_text(), result.stdout + "\n")
+
+    def report_fixture(self, mail_result, disk_limit="80", cpu_failed=False, disk_result=":"):
         cpu_result = "return 1" if cpu_failed else "printf '80.00\\n'"
+        mail_check = "" if mail_result else """
+            command() {
+                if [[ $1 == -v && $2 == mail ]]; then return 1; fi
+                builtin command "$@"
+            }
+        """
         return self.run_functions(
             """
                 collect_cpu() { """ + cpu_result + """; }
@@ -158,13 +183,15 @@ class SysTrackTests(unittest.TestCase):
                 collect_network() { printf 'No default interface\\n'; }
                 df() {
                     printf '%s\\n' '1K-blocks Used Use% Mounted on' \
-                        '1000 900 90% /data archive' '1000 800 80% /'
+                        '1000 900 90% /data archive' '1000 800 80% /' '0 0 - /empty'
+                    """ + disk_result + """
                 }
                 mail() {
                     printf '%s\\n' "$@" > "$HOME/mail"
                     cat >> "$HOME/mail"
-                    """ + mail_result + """
+                    """ + (mail_result or ":") + """
                 }
+                """ + mail_check + """
                 main --email user+test@example.org --disk-limit "$2" --log "$1"
             """,
             self.log, disk_limit,
@@ -253,10 +280,12 @@ class SysTrackTests(unittest.TestCase):
     def test_cron_install_is_idempotent_and_preserves_other_jobs(self):
         other_entries = (
             "# Comments and blank lines stay\n\n"
+            "SHELL=/bin/false\n"
             "MAILTO=\"\"\n"
             "17 * * * * /usr/bin/true\n"
             "0 */12 * * * /home/test/SysTrack.sh\n"
             "# Example suffix # SysTrack managed\n"
+            "EXAMPLE='keep # SysTrack managed'\n"
         )
         current = self.fixture("crontab", other_entries)
         writes = self.directory / "cron-writes"
@@ -264,8 +293,9 @@ class SysTrackTests(unittest.TestCase):
             result = self.cron("--install-cron", "--log", self.log)
             self.assertEqual(result.returncode, 0, result)
         self.assertEqual(writes.read_text(), "write\n")
-        self.assertTrue(current.read_text().startswith(other_entries))
-        self.assertIn("0 */12 * * * /bin/bash -c", current.read_text())
+        managed, _, remainder = current.read_text().partition("\n")
+        self.assertTrue(managed.startswith("0 */12 * * * /bin/bash -c"))
+        self.assertEqual(remainder, other_entries)
 
         result = self.cron("--ram-limit", "100.00", "--install-cron", "--log", self.log)
         self.assertEqual(result.returncode, 0, result)

@@ -68,27 +68,46 @@ collect_ram() {
 }
 
 collect_disks() {
-    df -k --output=size,used,pcent,target -x tmpfs -x devtmpfs -x squashfs -x iso9660 |
-        awk '
-            NR == 1 { next }
-            {
-                if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+%$/ || NF < 4) exit 1
-                total = $1; used = $2; percent = $3
-                sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+%[[:space:]]+/, "")
-                printf "%s\t%s\t%s\t%s\n", percent, total, used, $0
-                found = 1
+    local output status=0
+    output=$(df -kl --output=size,used,pcent,target -x tmpfs -x devtmpfs -x squashfs -x iso9660) || status=1
+    awk '
+        NR == 1 { next }
+        $1 == "0" && $2 == "0" && $3 == "-" { next }
+        {
+            if ($1 !~ /^[0-9]+$/ || $2 !~ /^[0-9]+$/ || $3 !~ /^[0-9]+%$/ || NF < 4) {
+                invalid = 1
+                next
             }
-            END { if (!found) exit 1 }
-        '
+            total = $1; used = $2; percent = $3
+            sub(/^[[:space:]]*[0-9]+[[:space:]]+[0-9]+[[:space:]]+[0-9]+%[[:space:]]+/, "")
+            printf "%s\t%s\t%s\t%s\n", percent, total, used, $0
+            found = 1
+        }
+        END { if (!found || invalid) exit 1 }
+    ' <<< "$output" || return 1
+    return "$status"
+}
+
+default_interface() {
+    ip -o "$@" route show default | awk '
+        !found {
+            for (i = 1; i < NF; i++) {
+                if ($i == "dev") {
+                    print $(i+1)
+                    found = 1
+                    break
+                }
+            }
+        }
+    '
 }
 
 collect_network() {
-    local net_root=$1 routes interface rx tx
-    routes=$(ip -o route show default) || return 1
-    if [[ -z $routes ]]; then
-        routes=$(ip -o -6 route show default) || return 1
+    local net_root=$1 interface rx tx
+    interface=$(default_interface) || return 1
+    if [[ -z $interface ]]; then
+        interface=$(default_interface -6) || return 1
     fi
-    interface=$(awk '{ for (i = 1; i < NF; i++) if ($i == "dev") { print $(i+1); exit } }' <<< "$routes") || return 1
     if [[ -z $interface ]]; then
         printf 'No default interface\n'
         return 0
@@ -97,8 +116,9 @@ collect_network() {
     read -r rx < "$net_root/$interface/statistics/rx_bytes" &&
         read -r tx < "$net_root/$interface/statistics/tx_bytes" || return 1
     [[ $rx =~ ^[0-9]+$ && $tx =~ ^[0-9]+$ ]] || return 1
-    awk -v rx="$rx" -v tx="$tx" -v interface="$interface" 'BEGIN {
-        printf "%s, received %.2f MiB, sent %.2f MiB (cumulative)\n", interface, rx/1048576, tx/1048576
+    printf '%s, ' "$interface"
+    awk -v rx="$rx" -v tx="$tx" 'BEGIN {
+        printf "received %.2f MiB, sent %.2f MiB (cumulative)\n", rx/1048576, tx/1048576
     }'
 }
 
@@ -155,7 +175,7 @@ append_log() (
 
 run_report() {
     local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
-    local timestamp value disks usage total used mount report status=0
+    local timestamp value disks usage total used mount report metric_status=0 mail_status=0
     local -a lines alerts=()
     timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
     lines=("SysTrack report $timestamp")
@@ -165,7 +185,7 @@ run_report() {
         if is_over "$value" "$cpu_limit"; then alerts+=("CPU usage $value% exceeds $cpu_limit%."); fi
     else
         lines+=('CPU Usage: Unavailable')
-        status=1
+        metric_status=1
     fi
 
     if value=$(collect_ram /proc/meminfo); then
@@ -173,45 +193,51 @@ run_report() {
         if is_over "$value" "$ram_limit"; then alerts+=("RAM usage $value% exceeds $ram_limit%."); fi
     else
         lines+=('RAM Usage: Unavailable')
-        status=1
+        metric_status=1
     fi
 
     lines+=('Disk Usage (KiB):')
-    if disks=$(collect_disks); then
+    if ! disks=$(collect_disks); then
+        lines+=('  Some filesystem usage is unavailable.')
+        metric_status=1
+    fi
+    if [[ -n $disks ]]; then
         while IFS=$'\t' read -r usage total used mount; do
             lines+=("  $mount: $usage ($used / $total)")
             if is_over "$usage" "$disk_limit"; then alerts+=("Disk usage for $mount is $usage and exceeds $disk_limit%."); fi
         done <<< "$disks"
-    else
-        lines+=('  Unavailable')
-        status=1
     fi
 
     if value=$(collect_network /sys/class/net); then
         lines+=("Network Usage: $value")
     else
         lines+=('Network Usage: Unavailable')
-        status=1
+        metric_status=1
     fi
 
     if value=$(collect_uptime /proc/uptime); then
         lines+=("Uptime: $value")
     else
         lines+=('Uptime: Unavailable')
-        status=1
+        metric_status=1
     fi
 
-    if ((${#alerts[@]})); then
-        lines+=("${alerts[@]}")
+    if (( metric_status )); then error 'One or more metrics are unavailable'; fi
+    lines+=("${alerts[@]}")
+    if [[ -n $email ]] && ! command -v mail > /dev/null; then
+        lines+=('Alert mail unavailable: required mail command missing.')
+        mail_status=3
+    elif ((${#alerts[@]})); then
         if [[ -z $email ]]; then
             lines+=('Alert email disabled.')
         elif printf '%s\n' "${alerts[@]}" | mail -s 'SysTrack resource alert' "$email"; then
             lines+=('Alert accepted by local mail command.')
         else
             lines+=('Alert mail handoff failed.')
-            status=3
+            mail_status=3
         fi
-    elif (( status == 0 )); then
+    fi
+    if (( ! metric_status && ! ${#alerts[@]} )); then
         lines+=('All resource usage levels are within limits.')
     fi
 
@@ -219,10 +245,11 @@ run_report() {
     report=${report%$'\n'}
     if ! append_log "$log_file" "$report"; then
         error "Could not write log: $log_file"
-        status=1
+        metric_status=1
     fi
     printf '%s\n' "$report" || return 1
-    return "$status"
+    if (( metric_status )); then return 1; fi
+    return "$mail_status"
 }
 
 cron_entry() {
@@ -245,6 +272,7 @@ cron_entry() {
 manage_cron() (
     local mode=$1 entry=$2 lock_file=$HOME/.systrack-cron.lock lock_fd
     local work current updated diagnostic status line
+    local managed_pattern='^[[:space:]]*([0-9*/,-]+[[:space:]]+){5}/bin/bash[[:space:]]+-c[[:space:]]'
     umask 077
 
     regular_or_missing "$lock_file" || return 1
@@ -267,20 +295,21 @@ manage_cron() (
     fi
 
     {
+        # Put the managed command before user settings such as SHELL.
+        if [[ $mode == install ]]; then
+            printf '%s\n' "$entry" || return 1
+        fi
         while IFS= read -r line || [[ -n $line ]]; do
-            if [[ $line =~ ^[[:space:]]*[^#[:space:]] && $line == *' # SysTrack managed' ]]; then
+            if [[ $line =~ $managed_pattern && $line == *' # SysTrack managed' ]]; then
                 continue
             fi
             printf '%s\n' "$line" || return 1
         done < "$current"
-        if [[ $mode == install ]]; then
-            printf '%s\n' "$entry" || return 1
-        fi
     } > "$updated" || return 1
 
-    if ! cmp -s -- "$current" "$updated"; then
-        crontab "$updated" || return 1
-    fi
+    cmp -s -- "$current" "$updated" && return 0
+    [[ $? == 1 ]] || return 1
+    crontab "$updated"
 )
 
 require_commands() {
@@ -333,16 +362,16 @@ main() {
     if [[ $mode != remove ]]; then
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         require_commands awk date df flock ip mv sleep stat || return 1
-        if [[ -n $email ]] && ! command -v mail > /dev/null; then
-            error 'Mail command required with --email'
-            return 3
-        fi
     fi
 
     if [[ $mode != report ]]; then
         if [[ -z ${HOME:-} ]]; then error 'Set HOME to manage cron'; return 2; fi
         require_commands cmp crontab flock mktemp rm rmdir || return 4
         if [[ $mode == install ]]; then
+            if [[ -n $email ]] && ! command -v mail > /dev/null; then
+                error 'Mail command required with --email'
+                return 3
+            fi
             require_commands realpath || return 4
             if [[ ! -x /bin/bash ]] ||
                 ! IFS= read -r -d '' script_path < <(realpath -ez -- "${BASH_SOURCE[0]}"); then

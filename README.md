@@ -22,9 +22,9 @@ The default log is `~/SysTrack.log`. Use explicit options for email, limits, and
 ./SysTrack.sh --help
 ```
 
-Create the parent directory first when using a custom log path. CPU usage uses a one-second sample. RAM usage is based on available memory. Disk usage is per mounted filesystem and skips tmpfs, devtmpfs, squashfs, and iso9660. Network values are cumulative MiB on the first default interface, preferring IPv4. A system with no default interface reports that state.
+Create the parent directory first when using a custom log path. CPU usage uses a one-second sample. RAM usage is based on available memory. Disk usage is per local filesystem and skips tmpfs, devtmpfs, squashfs, and iso9660. If a disk read partly fails, the report includes the measurements it could read. Network values are cumulative MiB on the first usable default interface, preferring IPv4. A system with no default interface reports that state.
 
-CPU, RAM, and disk limits default to 80%. An alert triggers when the displayed usage exceeds its limit. Local mail acceptance means the mail command returned success. Check your mail system for delivery evidence.
+CPU, RAM, and disk limits default to 80%. An alert triggers when the displayed usage exceeds its limit. Local mail acceptance means the mail command returned success. A missing mail command is recorded in the report. Check your mail system for delivery evidence.
 
 | Exit | Meaning |
 | --- | --- |
@@ -33,6 +33,8 @@ CPU, RAM, and disk limits default to 80%. An alert triggers when the displayed u
 | 2 | Invalid arguments |
 | 3 | Mail handoff failed or mail command missing |
 | 4 | Cron setup or update failed |
+
+If metrics or logging fail along with mail, the report exits with code 1 and includes the mail status.
 
 ## Schedule
 
@@ -44,7 +46,7 @@ crontab -l
 ./SysTrack.sh --remove-cron
 ```
 
-Omit `--email` to schedule reports without email. Installation saves the supplied settings and absolute paths in one marked cron entry. Run the install command again to update settings or after moving the script. Removal deletes that marked entry. Normal report runs leave the crontab alone.
+Omit `--email` to schedule reports without email. Installation saves the supplied settings and absolute paths in one marked cron entry at the top of the crontab, where the job uses the daemon's default shell. Run the install command again to update settings or after moving the script. Removal deletes that marked entry. Normal report runs leave the crontab alone. Let an install or removal finish before editing the same crontab by hand.
 
 When upgrading from the original script, use `crontab -e` to remove any old unmarked lines you recognize, such as `0 */12 * * * /home/yourname/SysTrack.sh`. The managed installer preserves unmarked entries.
 
@@ -56,6 +58,6 @@ Use a log directory you control. The log and its backups must be regular files. 
 
 ## Checks
 
-Run `bash tests/check.sh` on Linux with Python 3 and ShellCheck. Tests use isolated paths, fake mail, and a fake crontab for updates. With Debian or Ubuntu's `crontab` installed, the suite also dry-runs the generated schedule. The report test uses live Linux metrics.
+Run `bash tests/check.sh` on Linux with Python 3 and ShellCheck. Tests use isolated paths, fake mail, and a fake crontab for updates. With Debian or Ubuntu's `crontab` installed, the suite also dry-runs the generated schedule. The report test uses live Linux metrics. CI also installs, runs, and removes the scheduled job under a temporary user on its Ubuntu runner.
 
 See [the upgrade roadmap](docs/ROADMAP.md) for checkpoints and test results.
