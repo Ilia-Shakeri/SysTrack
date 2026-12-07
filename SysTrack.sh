@@ -28,6 +28,7 @@ Print one Linux resource report and append it to the log.
   --install-cron           Install or update the twice-daily cron job
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
+  --doctor                 Check local setup without running a report
   -h, --help               Show this help
   --version                Print the installed version
 
@@ -419,6 +420,63 @@ require_commands() {
     done
 }
 
+doctor() {
+    local log_file=$1 email=$2 config_state=$3
+    local parent status=0 tool result last_report='' cron_state=unknown timer_state=unknown
+    parent=$(dirname -- "$log_file") || return 1
+    printf 'SysTrack doctor\nSettings: %s\n' "$config_state"
+    for tool in awk date df flock ip mv sleep stat timeout; do
+        if ! command -v "$tool" > /dev/null; then
+            printf 'Tool missing: %s\n' "$tool"
+            status=1
+        fi
+    done
+    if [[ -n $log_file && -d $parent && -w $parent && -x $parent ]] &&
+        regular_or_missing "$log_file" && regular_or_missing "$log_file.lock" &&
+        [[ ! -e $log_file || -w $log_file ]] && [[ ! -e $log_file.lock || -w $log_file.lock ]]; then
+        printf 'Log destination: ready\n'
+        if [[ -f $log_file && -r $log_file ]]; then
+            last_report=$(tail -c 65536 -- "$log_file" 2>/dev/null | awk '
+                /^SysTrack report [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z$/ {
+                    stamp = $3
+                }
+                END {if (stamp != "") print stamp}
+            ') || last_report=''
+        fi
+    else
+        printf 'Log destination: blocked\n'
+        status=1
+    fi
+    printf 'Last report in log: %s\n' "${last_report:-none}"
+    if [[ -z $email ]]; then
+        printf 'Mail: disabled\n'
+    elif command -v mail > /dev/null; then
+        printf 'Mail: tool found; delivery unchecked\n'
+    else
+        printf 'Mail: required tool missing\n'
+        status=1
+    fi
+    if command -v timeout > /dev/null; then
+        if command -v crontab > /dev/null; then
+            if result=$(timeout -k 1s 2s crontab -l 2>&1); then
+                cron_state=absent
+                if [[ $result == *' # SysTrack managed'* ]]; then cron_state=present; fi
+            elif [[ $result == 'no crontab for '* ]]; then cron_state=absent
+            fi
+        fi
+        if command -v systemctl > /dev/null &&
+            result=$(timeout -k 1s 2s systemctl --user show systrack.timer -p ActiveState --value 2>/dev/null); then
+            case $result in active|inactive|failed|activating|deactivating) timer_state=$result ;; esac
+        fi
+    fi
+    printf 'Managed cron: %s\nUser timer: %s\n' "$cron_state" "$timer_state"
+    if [[ $cron_state == present && $timer_state == active ]]; then
+        printf 'Schedule conflict: cron and user timer both active\n'
+        status=1
+    fi
+    return "$status"
+}
+
 menu_dialog() {
     whiptail --title SysTrack "$@" 3>&1 1>&2 2>&3
 }
@@ -535,7 +593,7 @@ run_menu() (
 
 main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
-    local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0
+    local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0 config_state=defaults
     local option key mode=report settings=0 script_path entry='' log_directory format=text history_db=''
     local alert_state='' cooldown=3600 cooldown_set=0 prometheus_file=''
     local report_path=$PATH
@@ -550,13 +608,14 @@ main() {
         case $option in
             -h|--help) usage; return ;;
             --version) show_version; return ;;
-            --install-cron|--remove-cron|--menu|--history)
+            --install-cron|--remove-cron|--menu|--history|--doctor)
                 if [[ $mode != report ]]; then error 'Choose one action'; return 2; fi
                 case $option in
                     --install-cron) mode=install ;;
                     --remove-cron) mode=remove ;;
                     --menu) mode=menu ;;
                     --history) mode=history ;;
+                    --doctor) mode=doctor ;;
                 esac
                 shift ;;
             --config)
@@ -627,7 +686,15 @@ main() {
     fi
     if [[ $mode != remove && -n $config_file ]] &&
         [[ $config_explicit == 1 || -e $config_file || -L $config_file ]]; then
-        read_config "$config_file" saved || return 2
+        if [[ $mode == doctor ]]; then
+            if ! read_config "$config_file" saved 2>/dev/null; then
+                error 'Saved settings are unreadable or invalid'
+                return 2
+            fi
+        else
+            read_config "$config_file" saved || return 2
+        fi
+        config_state=loaded
     fi
     for key in "${!overrides[@]}"; do
         saved[$key]=${overrides[$key]}
@@ -637,6 +704,11 @@ main() {
     ram_limit=${saved[ram-limit]-80}
     disk_limit=${saved[disk-limit]-80}
     log_file=${saved[log]-$log_file}
+
+    if [[ $mode == doctor ]]; then
+        doctor "$log_file" "$email" "$config_state"
+        return
+    fi
 
     if [[ -n $alert_state && -z $email || -z $alert_state && $cooldown_set == 1 ]]; then
         error '--alert-state requires email and --alert-cooldown requires --alert-state'

@@ -86,3 +86,16 @@ The final review scored **96/100** for the tested Linux scope. Tests verified ma
 ## Version 1.0.1
 
 Actual Whiptail screenshots from an isolated Ubuntu container replace the old recording and sample report. The release package uses the same screenshots as the README. Git ignores local reports, databases, environment files, and raw terminal recordings.
+
+## Operations upgrade
+
+1. Diagnose the local setup with a read-only doctor command.
+2. Exercise slow tools, full logs, and interrupted writes.
+3. Read CPU and memory limits from cgroup v2.
+4. Ship and test Prometheus alert rules.
+5. Test Debian and Ubuntu on x86-64 and ARM64.
+6. Measure run time and memory with a local benchmark.
+7. Export a redacted support report.
+8. Attest the released Debian package.
+9. Run a local demo lab with real alert delivery.
+10. Document a measured engineering case study and publish the release.

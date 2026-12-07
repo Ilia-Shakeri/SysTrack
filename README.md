@@ -47,6 +47,8 @@ Both screenshots show SysTrack running in a disposable Ubuntu container with net
 
 ## Configure a run
 
+Run `./SysTrack.sh --doctor` to check the saved settings, log access, last recorded timestamp, and scheduler state without writing a report or sending mail. It displays status without echoing paths or mail addresses.
+
 ```bash
 mkdir -p "$HOME/reports"
 ./SysTrack.sh --log "$HOME/reports/SysTrack.log" --cpu-limit 85 --ram-limit 90 --disk-limit 85.5

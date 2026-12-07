@@ -87,6 +87,17 @@ class SysTrackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 2, result)
         self.assertIn("requires a terminal", result.stderr)
 
+    def test_doctor_reports_readiness_without_exposing_paths(self):
+        self.log.write_text("SysTrack report 2026-12-07T09:00:00Z\n", encoding="ascii")
+        result = self.run_script("--doctor", "--no-config", "--log", self.log)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Log destination: ready", result.stdout)
+        self.assertIn("Last report in log: 2026-12-07T09:00:00Z", result.stdout)
+        self.assertNotIn(str(self.directory), result.stdout + result.stderr)
+        bad = self.run_script("--doctor", "--no-config", "--log", self.directory / "missing" / "log")
+        self.assertEqual(bad.returncode, 1)
+        self.assertIn("Log destination: blocked", bad.stdout)
+
     def test_menu_runs_the_same_report_entry_point(self):
         result = self.run_functions("""
             menu_dialog() {
