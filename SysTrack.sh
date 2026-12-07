@@ -7,7 +7,7 @@ usage() {
 Usage: SysTrack.sh [options]
        SysTrack.sh --install-cron [options]
        SysTrack.sh --remove-cron
-       SysTrack.sh --menu
+       SysTrack.sh --menu [--config FILE | --no-config]
 
 Print one Linux resource report and append it to the log.
 
@@ -16,6 +16,8 @@ Print one Linux resource report and append it to the log.
   --ram-limit PERCENT      RAM limit (default 80)
   --disk-limit PERCENT     Per-filesystem limit (default 80)
   --log FILE               Log path (default ~/SysTrack.log)
+  --config FILE            Read settings from FILE
+  --no-config              Skip loading saved settings
   --install-cron           Install or update the twice-daily cron job
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
@@ -336,18 +338,57 @@ valid_setting() {
     esac
 }
 
+read_config() {
+    local file=$1 line key value line_number=0
+    local -n loaded_settings=$2
+    local pattern='^[[:blank:]]*([a-z-]+)=(.*)$'
+    if [[ ! -f $file || ! -r $file ]]; then error "Could not read config: $file"; return 1; fi
+    while IFS= read -r line || [[ -n $line ]]; do
+        ((line_number += 1))
+        line=${line%$'\r'}
+        if [[ $line =~ ^[[:blank:]]*($|#) ]]; then continue; fi
+        if [[ $line =~ $pattern ]]; then
+            key=${BASH_REMATCH[1]}
+            value=${BASH_REMATCH[2]}
+            if valid_setting "$key" "$value"; then
+                # Return settings via the caller's array.
+                # shellcheck disable=SC2034
+                loaded_settings["$key"]=$value
+                continue
+            fi
+        fi
+        error "Invalid setting in $file at line $line_number"
+        return 1
+    done < "$file"
+}
+
+save_config() (
+    local file=$1 folder temporary field
+    local -n menu_settings=$2
+    umask 077
+    [[ -n $file ]] && regular_or_missing "$file" || return 1
+    folder=$(dirname -- "$file") && mkdir -p -- "$folder" || return 1
+    temporary=$(mktemp -- "$folder/.systrack.XXXXXX") || return 1
+    trap 'rm -f -- "$temporary"' EXIT
+    for field in cpu-limit ram-limit disk-limit email log; do
+        [[ ${menu_settings[$field]} != *$'\n'* && ${menu_settings[$field]} != *$'\r'* ]] || return 1
+        printf '%s=%s\n' "$field" "${menu_settings[$field]}" || return 1
+    done > "$temporary"
+    mv -fT -- "$temporary" "$file"
+)
+
 run_menu() (
-    local work choice field input log_file=$HOME/SysTrack.log status
-    local -A values=([cpu-limit]=80 [ram-limit]=80 [disk-limit]=80 [email]='' [log]="$log_file")
+    local config_file=$1 work choice field input status
+    local -A values=([cpu-limit]=$2 [ram-limit]=$3 [disk-limit]=$4 [email]=$5 [log]=$6)
     local -a options
     work=$(mktemp -d) || return 1
     trap 'rm -f -- "$work/report"; rmdir -- "$work"' EXIT
 
     while choice=$(menu_dialog --menu 'Choose an action' 18 68 7 \
         report 'Run a report now' latest 'View the last saved report' \
-        settings 'Edit report settings' install 'Install or update the cron job' \
+        settings 'Edit report settings' save 'Save settings to a file' install 'Install or update the cron job' \
         remove 'Remove the cron job' exit 'Quit'); do
-        options=()
+        options=(--no-config)
         for field in cpu-limit ram-limit disk-limit email log; do
             if [[ -n ${values[$field]} ]]; then options+=("--$field" "${values[$field]}"); fi
         done
@@ -382,6 +423,16 @@ run_menu() (
                     continue
                 fi
                 values[$field]=$input ;;
+            save)
+                if [[ -z $config_file ]]; then
+                    menu_dialog --msgbox 'Settings file is disabled for this session.' 8 60 || true
+                elif menu_dialog --yesno "Save settings to $config_file?" 9 70; then
+                    if save_config "$config_file" values; then
+                        menu_dialog --msgbox 'Settings saved.' 8 50 || true
+                    else
+                        menu_dialog --msgbox 'Could not save settings.' 8 50 || true
+                    fi
+                fi ;;
             exit) return 0 ;;
         esac
     done
@@ -390,44 +441,40 @@ run_menu() (
 
 main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
-    local option mode=report settings=0 script_path entry='' log_directory
+    local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0
+    local option key mode=report settings=0 script_path entry='' log_directory
     local report_path=$PATH
     local -a cron_options
+    local -A saved=() overrides=()
     export LC_ALL=C
     set -o pipefail
-
-    if [[ ${1:-} == --menu ]]; then
-        if (($# != 1)); then error '--menu takes no report options'; return 2; fi
-        if [[ ! -t 0 || ! -t 2 ]]; then error '--menu requires a terminal'; return 2; fi
-        if [[ -z ${HOME:-} ]]; then error 'Set HOME to open the menu'; return 2; fi
-        require_commands awk mktemp rm rmdir whiptail || return 1
-        run_menu
-        return
-    fi
+    config_file=${config_root:+$config_root/systrack/config}
 
     while (($#)); do
         option=$1
         case $option in
             -h|--help) usage; return ;;
-            --install-cron|--remove-cron)
-                if [[ $mode != report ]]; then error 'Choose one cron action'; return 2; fi
-                if [[ $option == --install-cron ]]; then mode=install; else mode=remove; fi
-                shift ;;
-            --email|--cpu-limit|--ram-limit|--disk-limit|--log)
-                if (($# < 2)) || [[ -z $2 ]]; then error "Missing value for $option"; return 2; fi
+            --install-cron|--remove-cron|--menu)
+                if [[ $mode != report ]]; then error 'Choose one action'; return 2; fi
                 case $option in
-                    --email)
-                        if ! valid_email "$2"; then error 'Invalid email address'; return 2; fi
-                        email=$2 ;;
-                    --log) log_file=$2 ;;
-                    *)
-                        if ! valid_limit "$2"; then error "$option requires a percentage from 0 to 100"; return 2; fi
-                        case $option in
-                            --cpu-limit) cpu_limit=$2 ;;
-                            --ram-limit) ram_limit=$2 ;;
-                            --disk-limit) disk_limit=$2 ;;
-                        esac ;;
+                    --install-cron) mode=install ;;
+                    --remove-cron) mode=remove ;;
+                    --menu) mode=menu ;;
                 esac
+                shift ;;
+            --config)
+                if (($# < 2)) || [[ -z $2 ]]; then error 'Missing file for --config'; return 2; fi
+                config_file=$2
+                config_explicit=1
+                shift 2 ;;
+            --no-config) config_file=''; config_explicit=0; shift ;;
+            --email|--cpu-limit|--ram-limit|--disk-limit|--log)
+                key=${option#--}
+                if (($# < 2)) || ! valid_setting "$key" "$2"; then
+                    error "Invalid or missing value for $option"
+                    return 2
+                fi
+                overrides[$key]=$2
                 ((settings += 1))
                 shift 2 ;;
             *) error "Unknown option: $option"; return 2 ;;
@@ -437,6 +484,26 @@ main() {
     if [[ $mode == remove && $settings != 0 ]]; then
         error '--remove-cron takes no report options'
         return 2
+    fi
+    if [[ $mode != remove && -n $config_file ]] &&
+        [[ $config_explicit == 1 || -e $config_file || -L $config_file ]]; then
+        read_config "$config_file" saved || return 2
+    fi
+    for key in "${!overrides[@]}"; do
+        saved[$key]=${overrides[$key]}
+    done
+    email=${saved[email]-}
+    cpu_limit=${saved[cpu-limit]-80}
+    ram_limit=${saved[ram-limit]-80}
+    disk_limit=${saved[disk-limit]-80}
+    log_file=${saved[log]-$log_file}
+
+    if [[ $mode == menu ]]; then
+        if [[ ! -t 0 || ! -t 2 ]]; then error '--menu requires a terminal'; return 2; fi
+        if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
+        require_commands awk dirname mkdir mktemp mv rm rmdir whiptail || return 1
+        run_menu "$config_file" "$cpu_limit" "$ram_limit" "$disk_limit" "$email" "$log_file"
+        return
     fi
     if [[ $mode != remove ]]; then
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
@@ -465,7 +532,7 @@ main() {
                 error "Invalid log path for cron: $log_file"
                 return 4
             fi
-            cron_options=(--cpu-limit "$cpu_limit" --ram-limit "$ram_limit" --disk-limit "$disk_limit" --log "$log_file")
+            cron_options=(--no-config --cpu-limit "$cpu_limit" --ram-limit "$ram_limit" --disk-limit "$disk_limit" --log "$log_file")
             if [[ -n $email ]]; then cron_options+=(--email "$email"); fi
             entry=$(cron_entry "$script_path" "${cron_options[@]}") || return 4
         fi

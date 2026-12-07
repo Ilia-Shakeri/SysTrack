@@ -38,7 +38,10 @@ class SysTrackTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
         self.log = self.directory / "system report.log"
-        self.environment = {**os.environ, "HOME": directory.name, "LC_ALL": "C"}
+        self.environment = {
+            **os.environ, "HOME": directory.name, "LC_ALL": "C",
+            "XDG_CONFIG_HOME": str(self.directory / ".config"),
+        }
 
     def run_script(self, *arguments):
         return self.invoke(str(SCRIPT), *map(str, arguments))
@@ -98,11 +101,44 @@ class SysTrackTests(unittest.TestCase):
                 esac
             }
             main() { printf '%s\\n' "$@"; }
-            run_menu
+            run_menu "" 80 80 80 "" "$HOME/SysTrack.log"
         """)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("--cpu-limit\n80", result.stdout)
         self.assertIn(str(self.directory / "SysTrack.log"), result.stdout)
+
+    def test_config_uses_literal_values_and_cli_overrides(self):
+        cfg = self.fixture(
+            ".config/systrack/config",
+            "# settings\nram-limit=84.25\nlog=" + str(self.log) + "\n",
+        )
+        result = self.run_functions(
+            'run_report() { printf "%s\\n" "$@"; }; main --cpu-limit 91', cfg,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log)])
+        result = self.run_functions(
+            'run_report() { printf "%s\\n" "$@"; }; main --config "$1" --no-config', cfg,
+        )
+        self.assertEqual(result.stdout.splitlines()[2], "80")
+        cfg.write_text("log=$(touch marker)\n", encoding="ascii")
+        result = self.run_functions('run_report() { printf "%s\\n" "$5"; }; main', cfg)
+        self.assertEqual(result.stdout, "$(touch marker)\n")
+        cfg.write_text("ram-limit=101\n", encoding="ascii")
+        result = self.run_script()
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("at line 1", result.stderr)
+
+    def test_config_save_writes_private_settings(self):
+        cfg = self.directory / "saved" / "settings"
+        result = self.run_functions("""
+            declare -A settings=([cpu-limit]=80 [ram-limit]=88 [disk-limit]=91 [email]="" [log]="$2")
+            save_config "$1" settings
+        """, cfg, self.log)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("ram-limit=88\n", cfg.read_text())
+        self.assertIn("log=" + str(self.log), cfg.read_text())
+        self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o600)
 
     def test_cpu_uses_delta_ignores_guest_and_handles_iowait_rollback(self):
         stat = self.fixture("stat", "cpu 100 20 30 400 25 10 5 2 20 10\n")

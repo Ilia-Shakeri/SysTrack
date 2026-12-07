@@ -21,7 +21,7 @@ cd SysTrack
 
 Reports go to the terminal and `~/SysTrack.log`.
 
-For an interactive terminal menu, install Whiptail and run `./SysTrack.sh --menu`. The menu can run reports, open the latest report, edit settings for the session, and manage the same cron job as the CLI.
+For an interactive terminal menu, install Whiptail and run `./SysTrack.sh --menu`. The menu can run reports, open the latest report, edit and save settings, and manage the same cron job as the CLI.
 
 Sample report from a Linux run (excerpt)
 
@@ -52,6 +52,19 @@ mkdir -p "$HOME/reports"
 | `--email ADDRESS` | Hand off threshold alerts to a configured local `mail` command. |
 
 Thresholds accept 0 to 100 with up to two decimal places. An alert fires when the reported value exceeds its limit.
+
+### Save settings
+
+SysTrack reads `$XDG_CONFIG_HOME/systrack/config`, with `~/.config/systrack/config` as the default location. Use `--config FILE` for another file or `--no-config` to skip it. CLI flags override the file. Values are literal, and lines starting with `#` are comments.
+
+```ini
+cpu-limit=85
+ram-limit=90
+disk-limit=85.5
+email=
+```
+
+The optional `log` setting accepts a path. Use an absolute path to share a config across working directories. Use `--email ''` to disable a saved recipient for one run. Cron setup saves the resolved options when installed.
 
 ### Email alerts
 
