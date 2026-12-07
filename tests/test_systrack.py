@@ -1,5 +1,7 @@
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -156,6 +158,71 @@ class SysTrackTests(unittest.TestCase):
             self.assertIn("Uptime:", result.stdout)
             with self.log.open() as report_file:
                 self.assertEqual(report_file.read().count("SysTrack report "), count)
+
+    def fill_log(self, remaining=0):
+        with self.log.open("wb") as stream:
+            stream.write(b"old data\n")
+            stream.truncate(10 * 1024 * 1024 - remaining)
+
+    def test_rotation_bounds_backups_and_preserves_legacy_files(self):
+        older_backups = [
+            self.fixture("system report.log.1", "first"),
+            self.fixture("system report.log.2", "second"),
+            self.fixture("system report.log.3", "third"),
+        ]
+        legacy = self.fixture("system report.log_20261207000000.bak", "legacy")
+        self.fill_log(3)
+        result = self.run_functions('append_log "$1" x', self.log)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(self.log.stat().st_size, 10 * 1024 * 1024)
+        self.assertEqual(older_backups[0].read_text(), "first")
+        result = self.run_functions('append_log "$1" next', self.log)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(self.log.read_text(), "next\n\n")
+        self.assertEqual(stat.S_IMODE(self.log.stat().st_mode), 0o600)
+        self.assertEqual(older_backups[0].stat().st_size, 10 * 1024 * 1024)
+        self.assertEqual(older_backups[1].read_text(), "first")
+        self.assertEqual(older_backups[2].read_text(), "second")
+        self.assertEqual(legacy.read_text(), "legacy")
+
+    def test_concurrent_rotation_keeps_complete_records(self):
+        self.fill_log()
+        records = [f"report {index}\n" + str(index) * 8192 for index in range(12)]
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            results = list(pool.map(
+                lambda record: self.run_functions('append_log "$1" "$2"', self.log, record),
+                records,
+            ))
+        for result in results:
+            self.assertEqual(result.returncode, 0, result)
+        self.assertCountEqual(self.log.read_text().strip().split("\n\n"), records)
+        self.assertEqual(
+            list(self.directory.glob("*.log.[0-9]")), [self.log.with_suffix(".log.1")],
+        )
+
+    def test_log_failures_leave_existing_files_alone(self):
+        self.fill_log()
+        blocked_backup = self.log.with_suffix(".log.2")
+        blocked_backup.mkdir()
+        result = self.run_functions('append_log "$1" next', self.log)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertEqual(self.log.stat().st_size, 10 * 1024 * 1024)
+        self.assertFalse(self.log.with_suffix(".log.1").exists())
+
+        result = self.run_functions('flock() { return 1; }; append_log "$1" next', self.log)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertFalse(self.log.with_suffix(".log.1").exists())
+
+        symlink = self.directory / "linked.log"
+        symlink.symlink_to(self.log)
+        result = self.run_functions('append_log "$1" next', symlink)
+        self.assertEqual(result.returncode, 1, result)
+        self.assertTrue(symlink.is_symlink())
+
+        result = self.run_script("--log", self.directory / "missing" / "log")
+        self.assertEqual(result.returncode, 1, result)
+        self.assertIn("Could not write log", result.stderr)
+        self.assertIn("SysTrack report ", result.stdout)
 
 
 if __name__ == "__main__":

@@ -110,9 +110,45 @@ is_over() {
     awk -v value="${1%%%}" -v limit="$2" 'BEGIN { exit !(value > limit) }'
 }
 
-append_log() {
-    printf '%s\n\n' "$2" >> "$1"
+regular_or_missing() {
+    [[ ! -L $1 && ( ! -e $1 || -f $1 ) ]]
 }
+
+rotate_log() {
+    local log_file=$1 index source
+    for index in 1 2 3; do
+        regular_or_missing "$log_file.$index" || return 1
+    done
+    for index in 3 2; do
+        source=$log_file.$((index - 1))
+        if [[ -f $source ]]; then
+            mv -fT -- "$source" "$log_file.$index" || return 1
+        fi
+    done
+    mv -fT -- "$log_file" "$log_file.1"
+}
+
+append_log() (
+    local log_file=$1 report=$2 lock_fd size=0 max_size=$((10 * 1024 * 1024))
+    local lock_file=$log_file.lock record_size=$((${#report} + 2))
+    umask 077
+
+    regular_or_missing "$lock_file" || return 1
+    exec {lock_fd}>> "$lock_file" || return 1
+    flock -x -w 10 "$lock_fd" || return 1
+    regular_or_missing "$log_file" || return 1
+    if [[ -f $log_file ]]; then
+        size=$(stat -c %s -- "$log_file") || return 1
+    fi
+    if (( record_size > max_size )); then
+        error 'Report is too large for the log'
+        return 1
+    fi
+    if (( size > max_size - record_size )); then
+        rotate_log "$log_file" || return 1
+    fi
+    printf '%s\n\n' "$report" >> "$log_file"
+)
 
 run_report() {
     local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
@@ -217,7 +253,7 @@ main() {
     done
 
     if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
-    for tool in awk date df ip sleep; do
+    for tool in awk date df flock ip mv sleep stat; do
         if ! command -v "$tool" > /dev/null; then error "Required command missing: $tool"; return 1; fi
     done
     if [[ -n $email ]] && ! command -v mail > /dev/null; then
