@@ -78,6 +78,32 @@ class SysTrackTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result)
         self.assertFalse((self.directory / "SysTrack.log").exists())
 
+    def test_menu_requires_a_terminal(self):
+        result = self.run_script("--menu")
+        self.assertEqual(result.returncode, 2, result)
+        self.assertIn("requires a terminal", result.stderr)
+
+    def test_menu_runs_the_same_report_entry_point(self):
+        result = self.run_functions("""
+            menu_dialog() {
+                case $1 in
+                    --menu)
+                        if [[ -f $HOME/menu-seen ]]; then
+                            printf 'exit\\n'
+                        else
+                            touch "$HOME/menu-seen"
+                            printf 'report\\n'
+                        fi ;;
+                    --scrolltext) cat -- "$3" ;;
+                esac
+            }
+            main() { printf '%s\\n' "$@"; }
+            run_menu
+        """)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--cpu-limit\n80", result.stdout)
+        self.assertIn(str(self.directory / "SysTrack.log"), result.stdout)
+
     def test_cpu_uses_delta_ignores_guest_and_handles_iowait_rollback(self):
         stat = self.fixture("stat", "cpu 100 20 30 400 25 10 5 2 20 10\n")
         after = self.fixture("stat.next", "cpu 130 20 50 450 22 10 5 2 40 20\n")

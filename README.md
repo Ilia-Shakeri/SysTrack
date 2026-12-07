@@ -21,6 +21,8 @@ cd SysTrack
 
 Reports go to the terminal and `~/SysTrack.log`.
 
+For an interactive terminal menu, install Whiptail and run `./SysTrack.sh --menu`. The menu can run reports, open the latest report, edit settings for the session, and manage the same cron job as the CLI.
+
 Sample report from a Linux run (excerpt)
 
 ```text

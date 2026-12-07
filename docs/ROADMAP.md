@@ -63,3 +63,18 @@ The reliability upgrade scored **96/100 (9.6/10)** for the documented Linux and 
 ## Documentation refresh
 
 The README now includes the SysTrack mark, an example from a live Linux run, and a quick start. The engineering notes explain the metric sources and reliability decisions. Verification covered all local document links, light and dark README previews, and the seventeen-test Linux suite.
+
+## Portfolio upgrade
+
+1. Whiptail menu with shared report and cron actions.
+2. Settings file with CLI overrides.
+3. Versioned JSON report format.
+4. SQLite history and trend summary.
+5. Stateful alert cooldown and recovery.
+6. End-to-end alert delivery in a local SMTP inbox.
+7. Optional systemd service and timer.
+8. Prometheus textfile output and a Grafana dashboard.
+9. Installable Debian release and CI packaging checks.
+10. Short demo and final acceptance checks.
+
+Each step runs the Linux checks, updates the docs, and lands as its own commit.

@@ -7,6 +7,7 @@ usage() {
 Usage: SysTrack.sh [options]
        SysTrack.sh --install-cron [options]
        SysTrack.sh --remove-cron
+       SysTrack.sh --menu
 
 Print one Linux resource report and append it to the log.
 
@@ -17,6 +18,7 @@ Print one Linux resource report and append it to the log.
   --log FILE               Log path (default ~/SysTrack.log)
   --install-cron           Install or update the twice-daily cron job
   --remove-cron            Remove the managed cron job
+  --menu                   Open the Whiptail terminal menu
   -h, --help               Show this help
 
 Exit codes: 0 complete, 1 metric or log failure, 2 usage error,
@@ -321,6 +323,71 @@ require_commands() {
     done
 }
 
+menu_dialog() {
+    whiptail --title SysTrack "$@" 3>&1 1>&2 2>&3
+}
+
+valid_setting() {
+    case $1 in
+        email) [[ -z $2 ]] || valid_email "$2" ;;
+        log) [[ -n $2 ]] ;;
+        cpu-limit|ram-limit|disk-limit) valid_limit "$2" ;;
+        *) return 1 ;;
+    esac
+}
+
+run_menu() (
+    local work choice field input log_file=$HOME/SysTrack.log status
+    local -A values=([cpu-limit]=80 [ram-limit]=80 [disk-limit]=80 [email]='' [log]="$log_file")
+    local -a options
+    work=$(mktemp -d) || return 1
+    trap 'rm -f -- "$work/report"; rmdir -- "$work"' EXIT
+
+    while choice=$(menu_dialog --menu 'Choose an action' 18 68 7 \
+        report 'Run a report now' latest 'View the last saved report' \
+        settings 'Edit report settings' install 'Install or update the cron job' \
+        remove 'Remove the cron job' exit 'Quit'); do
+        options=()
+        for field in cpu-limit ram-limit disk-limit email log; do
+            if [[ -n ${values[$field]} ]]; then options+=("--$field" "${values[$field]}"); fi
+        done
+        case $choice in
+            report|install|remove)
+                status=0
+                case $choice in
+                    report) main "${options[@]}" > "$work/report" 2>&1 || status=$? ;;
+                    install) main --install-cron "${options[@]}" > "$work/report" 2>&1 || status=$? ;;
+                    remove)
+                        menu_dialog --yesno 'Remove the managed cron job?' 8 55 || continue
+                        main --remove-cron > "$work/report" 2>&1 || status=$? ;;
+                esac
+                if ((status)); then printf '\nExit status: %s\n' "$status" >> "$work/report"; fi
+                menu_dialog --scrolltext --textbox "$work/report" 20 72 || true ;;
+            latest)
+                if [[ -f ${values[log]} ]] &&
+                    awk '/^SysTrack report / { report = "" } { report = report $0 ORS } END { printf "%s", report }' \
+                        "${values[log]}" > "$work/report" && [[ -s $work/report ]]; then
+                    menu_dialog --scrolltext --textbox "$work/report" 20 72 || true
+                else
+                    menu_dialog --msgbox 'No saved report found for this log.' 8 55 || true
+                fi ;;
+            settings)
+                field=$(menu_dialog --menu 'Change a setting for this session' 16 62 5 \
+                    cpu-limit 'CPU limit' ram-limit 'RAM limit' disk-limit 'Disk limit' \
+                    email 'Alert email (blank disables)' log 'Log path') || continue
+                case $field in cpu-limit|ram-limit|disk-limit|email|log) ;; *) continue ;; esac
+                input=$(menu_dialog --inputbox "$field" 9 62 "${values[$field]}") || continue
+                if ! valid_setting "$field" "$input"; then
+                    menu_dialog --msgbox 'Invalid setting.' 8 50 || true
+                    continue
+                fi
+                values[$field]=$input ;;
+            exit) return 0 ;;
+        esac
+    done
+    return 0
+)
+
 main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local option mode=report settings=0 script_path entry='' log_directory
@@ -328,6 +395,15 @@ main() {
     local -a cron_options
     export LC_ALL=C
     set -o pipefail
+
+    if [[ ${1:-} == --menu ]]; then
+        if (($# != 1)); then error '--menu takes no report options'; return 2; fi
+        if [[ ! -t 0 || ! -t 2 ]]; then error '--menu requires a terminal'; return 2; fi
+        if [[ -z ${HOME:-} ]]; then error 'Set HOME to open the menu'; return 2; fi
+        require_commands awk mktemp rm rmdir whiptail || return 1
+        run_menu
+        return
+    fi
 
     while (($#)); do
         option=$1
