@@ -21,6 +21,17 @@ cd SysTrack
 
 Reports go to the terminal and `~/SysTrack.log`.
 
+On Debian or Ubuntu, [releases](https://github.com/Ilia-Shakeri/SysTrack/releases) include a `.deb` and its SHA-256 checksum. In the download folder, verify the checksum and install the package.
+
+```bash
+sha256sum --check systrack_1.0.0_all.deb.sha256
+sudo apt install ./systrack_1.0.0_all.deb
+systrack --version
+systrack
+```
+
+Use the filenames for the version you downloaded. Package installation makes the `systrack` command and systemd user units available. Enable a scheduler separately.
+
 For an interactive terminal menu, install Whiptail and run `./SysTrack.sh --menu`. The menu can run reports, open the latest report, edit and save settings, and manage the same cron job as the CLI.
 
 Sample report from a Linux run (excerpt)
@@ -107,6 +118,8 @@ systemctl --user list-timers systrack.timer
 ```
 
 The timer is set for midnight and noon and catches a missed calendar run when activated again. The service reads your saved settings. Use one scheduler per log. Stop the timer with `systemctl --user disable --now systrack.timer`. Run `bash tests/systemd-live.sh` on a host with a user manager to test a temporary timer.
+
+For a Debian package installation, run `systemctl --user daemon-reload` followed by `systemctl --user enable --now systrack.timer`.
 
 ### Logs
 

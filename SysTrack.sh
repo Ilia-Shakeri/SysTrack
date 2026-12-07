@@ -29,6 +29,7 @@ Print one Linux resource report and append it to the log.
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
   -h, --help               Show this help
+  --version                Print the installed version
 
 Exit codes: 0 complete, 1 metric or log failure, 2 usage error,
             3 mail handoff failed, 4 cron update failed.
@@ -37,6 +38,15 @@ EOF
 
 error() {
     printf 'SysTrack: %s\n' "$1" >&2
+}
+
+show_version() {
+    local launcher version=development
+    if IFS= read -r -d '' launcher < <(realpath -ez -- "${BASH_SOURCE[0]}") &&
+        [[ -r ${launcher%/*}/VERSION ]]; then
+        read -r version < "${launcher%/*}/VERSION" || version=development
+    fi
+    printf 'SysTrack %s\n' "$version"
 }
 
 valid_limit() {
@@ -539,6 +549,7 @@ main() {
         option=$1
         case $option in
             -h|--help) usage; return ;;
+            --version) show_version; return ;;
             --install-cron|--remove-cron|--menu|--history)
                 if [[ $mode != report ]]; then error 'Choose one action'; return 2; fi
                 case $option in

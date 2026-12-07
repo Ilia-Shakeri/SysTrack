@@ -25,3 +25,5 @@ jobs:
       - run: bash tests/check.sh
       - name: Exercise the cron daemon
         run: sudo bash tests/cron-live.sh
+      - name: Test Debian package lifecycle
+        run: sudo bash tests/package-live.sh --system

@@ -1,0 +1,38 @@
+name: Debian release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Test and publish the Debian package
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify package install, upgrade, and removal
+        run: sudo bash tests/package-live.sh --system
+      - name: Build package and checksum
+        run: |
+          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          version=${GITHUB_REF_NAME#v}
+          bash packaging/build-deb.sh "$version" dist
+          cd dist
+          package=systrack_${version}_all.deb
+          sha256sum "$package" > "$package.sha256"
+          sha256sum --check "$package.sha256"
+      - name: Publish the tagged release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag \
+            --title "SysTrack $GITHUB_REF_NAME" --generate-notes dist/*.deb dist/*.sha256
