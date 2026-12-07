@@ -93,6 +93,21 @@ The job runs at midnight and noon in the daemon's timezone. It keeps one marked 
 
 If you ran the original version, review `crontab -l` for old unmarked jobs. Remove old lines you recognize with `crontab -e` after any managed update finishes. The installer preserves unmarked jobs.
 
+### systemd user timer
+
+On a Linux host with a running systemd user manager, install the user units from a checkout.
+
+```bash
+mkdir -p "$HOME/.local/bin" "$HOME/.config/systemd/user"
+ln -s "$PWD/SysTrack.sh" "$HOME/.local/bin/systrack"
+install -m 0644 systemd/systrack.{service,timer} "$HOME/.config/systemd/user/"
+systemctl --user daemon-reload
+systemctl --user enable --now systrack.timer
+systemctl --user list-timers systrack.timer
+```
+
+The timer is set for midnight and noon and catches a missed calendar run when activated again. The service reads your saved settings. Use one scheduler per log. Stop the timer with `systemctl --user disable --now systrack.timer`. Run `bash tests/systemd-live.sh` on a host with a user manager to test a temporary timer.
+
 ### Logs
 
 Use a log directory you control. SysTrack locks writes, rotates the active log before it grows past 10 MiB, and keeps the three newest backups as `.1`, `.2`, and `.3`. It preserves older timestamped `.bak` files. New logs are owner-only. Keep the adjacent `.lock` file in place during runs.
