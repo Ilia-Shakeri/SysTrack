@@ -5,5 +5,4 @@ Description=Collect a SysTrack resource report
 Type=oneshot
 Environment=PATH=%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 ExecStart=/usr/bin/env systrack
-NoNewPrivileges=true
 UMask=0077

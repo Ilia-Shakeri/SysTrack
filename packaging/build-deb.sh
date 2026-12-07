@@ -44,7 +44,9 @@ install -m 0644 -- "$repo/systemd/systrack.service" "$repo/systemd/systrack.time
 install -m 0644 -- "$repo/LICENSE" "$docs/copyright"
 install -m 0644 -- "$repo/README.md" "$repo/LICENSE" "$docs/"
 install -m 0644 -- "$repo/docs/ENGINEERING.md" "$repo/docs/ROADMAP.md" "$docs/docs/"
+install -m 0644 -- "$repo/docs/DEMO.md" "$docs/docs/"
 install -m 0644 -- "$repo/assets/systrack.svg" "$docs/assets/"
+install -m 0644 -- "$repo/assets/systrack-demo.gif" "$docs/assets/"
 install -m 0644 -- "$repo/observability/grafana-dashboard.json" "$docs/observability/"
 chmod 0644 -- "$stage/DEBIAN/control" "$app/VERSION"
 package=$destination/systrack_${version}_all.deb

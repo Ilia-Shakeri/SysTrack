@@ -66,15 +66,19 @@ The README now includes the SysTrack mark, an example from a live Linux run, and
 
 ## Portfolio upgrade
 
-1. Whiptail menu with shared report and cron actions.
-2. Settings file with CLI overrides.
-3. Versioned JSON report format.
-4. SQLite history and trend summary.
-5. Stateful alert cooldown and recovery.
-6. End-to-end alert delivery in a local SMTP inbox.
-7. Optional systemd service and timer.
-8. Prometheus textfile output and a Grafana dashboard.
-9. Installable Debian release and CI packaging checks.
-10. Short demo and final acceptance checks.
+| Step | Change | Checkpoint |
+| --- | --- | --- |
+| 1 | Whiptail menu with shared report and cron actions | Menu dispatch and nonterminal checks in `48d880e`. |
+| 2 | Settings file with CLI overrides | Literal values, precedence, and private file saves in `8cc48b2`. |
+| 3 | Versioned JSON report | Partial metrics and alert status in `352761c`. |
+| 4 | SQLite history and trend summary | Live report storage and peak summary in `8d3fa57`. |
+| 5 | Alert cooldown and recovery | Over-limit, repeated, missing, and recovered readings in `28298d7`. |
+| 6 | Delivery to a local SMTP inbox | Envelope, subject, and alert body in `ae7a711`. |
+| 7 | Optional systemd service and timer | Unit verification and a real user timer run in `b7c6bb0`. |
+| 8 | Prometheus textfile and Grafana dashboard | Textfile tests in `a46e926`, plus a local Node Exporter scrape, Grafana import, and live query. |
+| 9 | Debian package and release workflow | Real package install, upgrade, and removal in `666ed96`. |
+| 10 | [45-second demo](DEMO.md) and version 1.0.0 | Terminal capture, inbox receipt, and final Linux checks. |
 
-Each step runs the Linux checks, updates the docs, and lands as its own commit.
+Each step ran the Linux gates and was pushed as its own commit.
+
+The final review scored **96/100** for the tested Linux scope. Tests verified mail delivery through a loopback inbox. Delivery through external mail providers and writes interrupted by a disk failure remain unverified.

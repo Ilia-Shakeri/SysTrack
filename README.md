@@ -34,6 +34,12 @@ Use the filenames for the version you downloaded. Package installation makes the
 
 For an interactive terminal menu, install Whiptail and run `./SysTrack.sh --menu`. The menu can run reports, open the latest report, edit and save settings, and manage the same cron job as the CLI.
 
+## 45-second demo
+
+![SysTrack terminal demo showing the Whiptail menu, a live Linux report, and a disk alert delivered to a local SMTP inbox](assets/systrack-demo.gif)
+
+[Read the demo transcript or repeat the capture](docs/DEMO.md).
+
 Sample report from a Linux run (excerpt)
 
 ```text

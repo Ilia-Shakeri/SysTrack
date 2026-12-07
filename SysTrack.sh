@@ -501,7 +501,7 @@ run_menu() (
             latest)
                 if [[ -f ${values[log]} ]] &&
                     awk '/^SysTrack report / { report = "" } { report = report $0 ORS } END { printf "%s", report }' \
-                        "${values[log]}" > "$work/report" && [[ -s $work/report ]]; then
+                        < "${values[log]}" > "$work/report" && [[ -s $work/report ]]; then
                     menu_dialog --scrolltext --textbox "$work/report" 20 72 || true
                 else
                     menu_dialog --msgbox 'No saved report found for this log.' 8 55 || true
