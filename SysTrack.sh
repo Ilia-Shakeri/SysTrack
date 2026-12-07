@@ -30,6 +30,7 @@ Print one Linux resource report and append it to the log.
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
   --doctor                 Check local setup without running a report
+  --support-report FILE    Save a redacted diagnostics report
   -h, --help               Show this help
   --version                Print the installed version
 
@@ -617,7 +618,7 @@ main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0 config_state=defaults
     local option key mode=report settings=0 script_path entry='' log_directory format=text history_db=''
-    local alert_state='' cooldown=3600 cooldown_set=0 prometheus_file='' scope=host
+    local alert_state='' cooldown=3600 cooldown_set=0 prometheus_file='' scope=host support_file=''
     local report_path=$PATH
     local -a cron_options
     local -A saved=() overrides=()
@@ -646,6 +647,14 @@ main() {
                 config_explicit=1
                 shift 2 ;;
             --no-config) config_file=''; config_explicit=0; shift ;;
+            --support-report)
+                if [[ $mode != report ]] || (($# < 2)) || [[ -z $2 ]]; then
+                    error '--support-report requires a file and no other action'
+                    return 2
+                fi
+                mode=support
+                support_file=$2
+                shift 2 ;;
             --format)
                 if [[ ${2:-} != text && ${2:-} != json ]]; then
                     error '--format requires text or json'
@@ -716,7 +725,7 @@ main() {
     fi
     if [[ $mode != remove && -n $config_file ]] &&
         [[ $config_explicit == 1 || -e $config_file || -L $config_file ]]; then
-        if [[ $mode == doctor ]]; then
+        if [[ $mode == doctor || $mode == support ]]; then
             if ! read_config "$config_file" saved 2>/dev/null; then
                 error 'Saved settings are unreadable or invalid'
                 return 2
@@ -737,6 +746,12 @@ main() {
 
     if [[ $mode == doctor ]]; then
         doctor "$log_file" "$email" "$config_state"
+        return
+    fi
+    if [[ $mode == support ]]; then
+        require_commands python3 realpath || return 1
+        { doctor "$log_file" "$email" "$config_state" || true; } |
+            run_data support "$support_file" "$log_file"
         return
     fi
 

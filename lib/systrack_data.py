@@ -197,6 +197,12 @@ def main():
     os.umask(0o077)
     action, *arguments = sys.argv[1:]
     try:
+        if action == "support" and len(arguments) == 2:
+            from systrack_support import save_support
+            output, log = arguments
+            save_support(Path(output), Path(log), sys.stdin.buffer)
+            print("Redacted support report saved.")
+            return 0
         if action == "cgroup" and not arguments:
             from systrack_cgroup import collect_current
             print(collect_current())

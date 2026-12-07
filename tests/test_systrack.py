@@ -98,6 +98,27 @@ class SysTrackTests(unittest.TestCase):
         self.assertEqual(bad.returncode, 1)
         self.assertIn("Log destination: blocked", bad.stdout)
 
+    def test_support_report_exports_categories_without_raw_data(self):
+        self.log.write_text(
+            "SysTrack report 2026-12-07T09:00:00Z\nCPU Usage: Unavailable\n"
+            "Alert mail handoff failed.\nHost: device.internal\n"
+            "Recipient: person@example.test\nDisk: /private/payroll\n",
+            encoding="ascii",
+        )
+        target = self.directory / "support.json"
+        result = self.run_script("--no-config", "--log", self.log, "--support-report", target)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        output = target.read_text()
+        for private in ("device.internal", "person@example.test", "/private/payroll", str(self.log)):
+            self.assertNotIn(private, output)
+        data = json.loads(output)
+        self.assertEqual(data["checks"]["log_destination"], "ready")
+        self.assertEqual(data["recent_errors"][0]["events"], ["cpu_unavailable", "mail_failure"])
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+        duplicate = self.run_script("--no-config", "--log", self.log, "--support-report", target)
+        self.assertNotEqual(duplicate.returncode, 0)
+        self.assertEqual(target.read_text(), output)
+
     def test_menu_runs_the_same_report_entry_point(self):
         result = self.run_functions("""
             menu_dialog() {

@@ -49,6 +49,8 @@ Both screenshots show SysTrack running in a disposable Ubuntu container with net
 
 Run `./SysTrack.sh --doctor` to check the saved settings, log access, last recorded timestamp, and scheduler state without writing a report or sending mail. It displays status without echoing paths or mail addresses.
 
+Run `./SysTrack.sh --support-report "$HOME/systrack-support.json"` to save a private JSON diagnostics file. It contains a fixed set of status fields, UTC timestamps, and up to twelve recent error summaries. Raw log lines, mail addresses, hostnames, and paths stay out of the export. Choose a new destination for each export.
+
 ```bash
 mkdir -p "$HOME/reports"
 ./SysTrack.sh --log "$HOME/reports/SysTrack.log" --cpu-limit 85 --ram-limit 90 --disk-limit 85.5
