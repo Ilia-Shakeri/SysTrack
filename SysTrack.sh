@@ -20,6 +20,7 @@ Print one Linux resource report and append it to the log.
   --config FILE            Read settings from FILE
   --no-config              Skip loading saved settings
   --format text|json       Choose the terminal output format
+  --scope host|cgroup      Measure CPU and RAM against host or cgroup v2 limits
   --history-db FILE        Store each report in a SQLite file
   --history                Summarize the last 24 hours in that file
   --alert-state FILE       Track repeat alerts and recovery in a SQLite file
@@ -227,13 +228,13 @@ append_log() (
 run_data() {
     local launcher
     IFS= read -r -d '' launcher < <(realpath -ez -- "${BASH_SOURCE[0]}") || return 1
-    python3 "${launcher%/*}/lib/systrack_data.py" "$@"
+    python3 -B "${launcher%/*}/lib/systrack_data.py" "$@"
 }
 
 run_report() {
     local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
     local format=${6:-text} history_db=${7:-} alert_state=${8:-} cooldown=${9:-3600}
-    local prometheus_file=${10:-} started=$SECONDS
+    local prometheus_file=${10:-} scope=${11:-host} started=$SECONDS scoped
     local timestamp cpu ram disks usage total used mount report json alarm
     local network interface='' rx='' tx='' uptime disk_complete=1 network_state=ok
     local metric_status=0 mail_status=0 mail_result=disabled log_written=1 exit_code
@@ -241,7 +242,15 @@ run_report() {
     timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
     lines=("SysTrack report $timestamp")
 
-    if cpu=$(collect_cpu /proc/stat); then
+    if [[ $scope == cgroup ]]; then
+        lines+=('CPU and RAM scope: cgroup v2')
+        if scoped=$(run_data cgroup); then IFS='|' read -r cpu ram <<< "$scoped"; else cpu=''; ram=''; fi
+    else
+        cpu=$(collect_cpu /proc/stat) || cpu=''
+        ram=$(collect_ram /proc/meminfo) || ram=''
+    fi
+
+    if [[ -n $cpu ]]; then
         lines+=("CPU Usage: $cpu%")
         alarm=''
         if is_over "$cpu" "$cpu_limit"; then
@@ -255,7 +264,7 @@ run_report() {
         metric_status=1
     fi
 
-    if ram=$(collect_ram /proc/meminfo); then
+    if [[ -n $ram ]]; then
         lines+=("RAM Usage: $ram%")
         alarm=''
         if is_over "$ram" "$ram_limit"; then
@@ -352,7 +361,7 @@ run_report() {
     if [[ $format == json || -n $history_db || -n $prometheus_file ]]; then
         if ! json=$(printf '%s\0' "$timestamp" "$cpu" "$ram" "$disks" "$disk_complete" \
             "$network_state" "$interface" "$rx" "$tx" "$uptime" "$cpu_limit" "$ram_limit" \
-            "$disk_limit" "$mail_result" "$log_written" "$exit_code" "$((SECONDS - started))" "${alerts[@]}" |
+            "$disk_limit" "$mail_result" "$log_written" "$exit_code" "$((SECONDS - started))" "$scope" "${alerts[@]}" |
             run_data report "$history_db" "$prometheus_file"); then
             exit_code=1
         fi
@@ -608,7 +617,7 @@ main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0 config_state=defaults
     local option key mode=report settings=0 script_path entry='' log_directory format=text history_db=''
-    local alert_state='' cooldown=3600 cooldown_set=0 prometheus_file=''
+    local alert_state='' cooldown=3600 cooldown_set=0 prometheus_file='' scope=host
     local report_path=$PATH
     local -a cron_options
     local -A saved=() overrides=()
@@ -643,6 +652,14 @@ main() {
                     return 2
                 fi
                 format=$2
+                ((settings += 1))
+                shift 2 ;;
+            --scope)
+                if [[ ${2:-} != host && ${2:-} != cgroup ]]; then
+                    error '--scope requires host or cgroup'
+                    return 2
+                fi
+                scope=$2
                 ((settings += 1))
                 shift 2 ;;
             --history-db)
@@ -729,7 +746,7 @@ main() {
     fi
 
     if [[ $mode == menu ]]; then
-        if [[ $format != text || -n $history_db || -n $alert_state || -n $prometheus_file ]]; then
+        if [[ $format != text || -n $history_db || -n $alert_state || -n $prometheus_file || $scope != host ]]; then
             error '--menu uses standard text reports'
             return 2
         fi
@@ -743,7 +760,7 @@ main() {
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         if [[ $mode == install ]]; then report_path=$CRON_PATH; fi
         PATH=$report_path require_commands awk cmp date df flock ip mv sleep stat tail timeout truncate || return 1
-        if [[ $format == json || -n $history_db || -n $alert_state || -n $prometheus_file ]]; then
+        if [[ $format == json || -n $history_db || -n $alert_state || -n $prometheus_file || $scope != host ]]; then
             PATH=$report_path require_commands python3 realpath || return 1
         fi
     fi
@@ -771,6 +788,7 @@ main() {
             fi
             cron_options=(--no-config --cpu-limit "$cpu_limit" --ram-limit "$ram_limit" --disk-limit "$disk_limit" --log "$log_file")
             if [[ $format == json ]]; then cron_options+=(--format json); fi
+            if [[ $scope != host ]]; then cron_options+=(--scope "$scope"); fi
             if [[ -n $history_db ]]; then
                 if [[ $history_db != /* ]]; then history_db=$PWD/$history_db; fi
                 cron_options+=(--history-db "$history_db")
@@ -795,7 +813,7 @@ main() {
         return
     fi
     run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format" "$history_db" \
-        "$alert_state" "$cooldown" "$prometheus_file"
+        "$alert_state" "$cooldown" "$prometheus_file" "$scope"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

@@ -19,7 +19,7 @@ def read_fields(stream):
 def read_snapshot(stream):
     (
         timestamp, cpu, ram, disks, disk_complete, network_state, interface, rx, tx,
-        uptime, cpu_limit, ram_limit, disk_limit, mail, log_written, exit_code, duration, *alerts
+        uptime, cpu_limit, ram_limit, disk_limit, mail, log_written, exit_code, duration, scope, *alerts
     ) = read_fields(stream)
     mounts = []
     for row in disks.split("\n") if disks else ():
@@ -32,6 +32,7 @@ def read_snapshot(stream):
         "schema_version": 1,
         "timestamp": timestamp,
         "duration_seconds": int(duration),
+        "resource_scope": scope,
         "metrics": {
             "cpu_percent": float(cpu) if cpu else None,
             "ram_percent": float(ram) if ram else None,
@@ -196,6 +197,10 @@ def main():
     os.umask(0o077)
     action, *arguments = sys.argv[1:]
     try:
+        if action == "cgroup" and not arguments:
+            from systrack_cgroup import collect_current
+            print(collect_current())
+            return 0
         if action == "alerts" and len(arguments) == 3:
             file, recipient, cooldown = arguments
             print(send_stateful_alert(Path(file), recipient, int(cooldown), sys.stdin.buffer))

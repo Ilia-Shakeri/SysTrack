@@ -128,7 +128,7 @@ class SysTrackTests(unittest.TestCase):
             'run_report() { printf "%s\\n" "$@"; }; main --cpu-limit 91', cfg,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text", "", "", "3600", ""])
+        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text", "", "", "3600", "", "host"])
         result = self.run_functions(
             'run_report() { printf "%s\\n" "$@"; }; main --config "$1" --no-config', cfg,
         )

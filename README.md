@@ -130,6 +130,8 @@ Use a log directory you control. SysTrack locks writes, rotates the active log b
 
 Use `./SysTrack.sh --format json` for tools that read structured output. This mode needs Python 3.9 or newer. It prints one versioned JSON object to stdout and keeps the regular text log. See the [report format](docs/ENGINEERING.md#json-report-format) for field details.
 
+Inside a container, use `./SysTrack.sh --scope cgroup --format json` to measure CPU and RAM against visible cgroup v2 limits. A missing or unlimited memory limit yields an unavailable RAM reading. The report identifies the scope in `resource_scope`. Use separate log, history, and alert state files when tracking different scopes. [cgroup v2 reference](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+
 ## Metric history
 
 ```bash

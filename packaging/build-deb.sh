@@ -37,7 +37,7 @@ Description: Linux resource reports, alerts, and schedules
  Prometheus textfile output.
 EOF
 install -m 0755 -- "$repo/SysTrack.sh" "$app/SysTrack.sh"
-install -m 0644 -- "$repo/lib/systrack_data.py" "$app/lib/systrack_data.py"
+install -m 0644 -- "$repo/lib/systrack_data.py" "$repo/lib/systrack_cgroup.py" "$app/lib/"
 printf '%s\n' "$version" > "$app/VERSION"
 ln -s -- ../share/systrack/SysTrack.sh "$stage/usr/bin/systrack"
 install -m 0644 -- "$repo/systemd/systrack.service" "$repo/systemd/systrack.timer" "$units/"
