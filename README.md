@@ -95,6 +95,15 @@ Use a log directory you control. SysTrack locks writes, rotates the active log b
 
 Use `./SysTrack.sh --format json` for tools that read structured output. This mode needs Python 3.9 or newer. It prints one versioned JSON object to stdout and keeps the regular text log. See the [report format](docs/ENGINEERING.md#json-report-format) for field details.
 
+## Metric history
+
+```bash
+./SysTrack.sh --history-db "$HOME/SysTrack.db"
+./SysTrack.sh --history --history-db "$HOME/SysTrack.db"
+```
+
+History uses Python's SQLite support. It shows hourly CPU and RAM averages and peaks, plus peak usage per mount, for the last 24 hours in UTC. Each successful database write prunes samples older than 30 days. Add `--history-db` to cron installation to collect scheduled samples. Use a database path in a directory you control.
+
 ## Exit codes
 
 | Code | Meaning |

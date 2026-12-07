@@ -117,7 +117,7 @@ class SysTrackTests(unittest.TestCase):
             'run_report() { printf "%s\\n" "$@"; }; main --cpu-limit 91', cfg,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text"])
+        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text", ""])
         result = self.run_functions(
             'run_report() { printf "%s\\n" "$@"; }; main --config "$1" --no-config', cfg,
         )
@@ -245,6 +245,21 @@ class SysTrackTests(unittest.TestCase):
         self.assertEqual(len(report["alerts"]), 1)
         self.assertTrue(report["log_written"])
         self.assertIn("CPU Usage: Unavailable", self.log.read_text())
+
+    def test_history_stores_reports_and_shows_recent_peaks(self):
+        database = self.directory / "history ?#.db"
+        result = self.run_script("--log", self.log, "--history-db", database, "--format", "json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["history_written"])
+        self.assertEqual(stat.S_IMODE(database.stat().st_mode), 0o600)
+        result = self.run_script("--history", "--history-db", database)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("last 24 hours", result.stdout)
+        self.assertIn("Peak disk usage", result.stdout)
+        self.assertRegex(result.stdout, r"  /: \d+%")
+        result = self.run_script("--history", "--history-db", self.directory / "missing.db")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse((self.directory / "missing.db").exists())
 
     def report_fixture(self, mail_result, disk_limit="80", cpu_failed=False, disk_result=":", output_format="text"):
         cpu_result = "return 1" if cpu_failed else "printf '80.00\\n'"

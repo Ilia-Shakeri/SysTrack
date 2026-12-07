@@ -8,6 +8,7 @@ Usage: SysTrack.sh [options]
        SysTrack.sh --install-cron [options]
        SysTrack.sh --remove-cron
        SysTrack.sh --menu [--config FILE | --no-config]
+       SysTrack.sh --history --history-db FILE
 
 Print one Linux resource report and append it to the log.
 
@@ -19,6 +20,8 @@ Print one Linux resource report and append it to the log.
   --config FILE            Read settings from FILE
   --no-config              Skip loading saved settings
   --format text|json       Choose the terminal output format
+  --history-db FILE        Store each report in a SQLite file
+  --history                Summarize the last 24 hours in that file
   --install-cron           Install or update the twice-daily cron job
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
@@ -196,13 +199,13 @@ append_log() (
 
 run_data() {
     local launcher
-    launcher=$(realpath -e -- "${BASH_SOURCE[0]}") || return 1
+    IFS= read -r -d '' launcher < <(realpath -ez -- "${BASH_SOURCE[0]}") || return 1
     python3 "${launcher%/*}/lib/systrack_data.py" "$@"
 }
 
 run_report() {
     local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
-    local format=${6:-text} timestamp cpu ram disks usage total used mount report
+    local format=${6:-text} history_db=${7:-} timestamp cpu ram disks usage total used mount report json
     local network interface='' rx='' tx='' uptime disk_complete=1 network_state=ok
     local metric_status=0 mail_status=0 mail_result=disabled log_written=1 exit_code
     local -a lines alerts=()
@@ -290,14 +293,17 @@ run_report() {
     fi
     exit_code=$mail_status
     if (( metric_status )); then exit_code=1; fi
-    if [[ $format == json ]]; then
-        if ! printf '%s\0' "$timestamp" "$cpu" "$ram" "$disks" "$disk_complete" \
+    if [[ $format == json || -n $history_db ]]; then
+        if ! json=$(printf '%s\0' "$timestamp" "$cpu" "$ram" "$disks" "$disk_complete" \
             "$network_state" "$interface" "$rx" "$tx" "$uptime" "$cpu_limit" "$ram_limit" \
             "$disk_limit" "$mail_result" "$log_written" "$exit_code" "${alerts[@]}" |
-            run_data report; then
-            error 'Could not write the JSON report'
-            return 1
+            run_data report "$history_db"); then
+            exit_code=1
         fi
+    fi
+    if [[ $format == json ]]; then
+        if [[ -z $json ]]; then error 'Could not write the JSON report'; return 1; fi
+        printf '%s\n' "$json" || return 1
     else
         printf '%s\n' "$report" || return 1
     fi
@@ -488,7 +494,7 @@ run_menu() (
 main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0
-    local option key mode=report settings=0 script_path entry='' log_directory format=text
+    local option key mode=report settings=0 script_path entry='' log_directory format=text history_db=''
     local report_path=$PATH
     local -a cron_options
     local -A saved=() overrides=()
@@ -500,12 +506,13 @@ main() {
         option=$1
         case $option in
             -h|--help) usage; return ;;
-            --install-cron|--remove-cron|--menu)
+            --install-cron|--remove-cron|--menu|--history)
                 if [[ $mode != report ]]; then error 'Choose one action'; return 2; fi
                 case $option in
                     --install-cron) mode=install ;;
                     --remove-cron) mode=remove ;;
                     --menu) mode=menu ;;
+                    --history) mode=history ;;
                 esac
                 shift ;;
             --config)
@@ -522,6 +529,10 @@ main() {
                 format=$2
                 ((settings += 1))
                 shift 2 ;;
+            --history-db)
+                if (($# < 2)) || [[ -z $2 ]]; then error 'Missing file for --history-db'; return 2; fi
+                history_db=$2
+                shift 2 ;;
             --email|--cpu-limit|--ram-limit|--disk-limit|--log)
                 key=${option#--}
                 if (($# < 2)) || ! valid_setting "$key" "$2"; then
@@ -535,7 +546,16 @@ main() {
         esac
     done
 
-    if [[ $mode == remove && $settings != 0 ]]; then
+    if [[ $mode == history ]]; then
+        if [[ -z $history_db || $settings != 0 ]]; then
+            error '--history requires --history-db FILE and takes no report options'
+            return 2
+        fi
+        require_commands python3 realpath || return 1
+        run_data history "$history_db"
+        return
+    fi
+    if [[ $mode == remove && ( $settings != 0 || -n $history_db ) ]]; then
         error '--remove-cron takes no report options'
         return 2
     fi
@@ -553,7 +573,7 @@ main() {
     log_file=${saved[log]-$log_file}
 
     if [[ $mode == menu ]]; then
-        if [[ $format != text ]]; then error '--menu uses text output'; return 2; fi
+        if [[ $format != text || -n $history_db ]]; then error '--menu uses text reports with no history option'; return 2; fi
         if [[ ! -t 0 || ! -t 2 ]]; then error '--menu requires a terminal'; return 2; fi
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         require_commands awk dirname mkdir mktemp mv rm rmdir whiptail || return 1
@@ -564,7 +584,7 @@ main() {
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         if [[ $mode == install ]]; then report_path=$CRON_PATH; fi
         PATH=$report_path require_commands awk date df flock ip mv sleep stat || return 1
-        if [[ $format == json ]]; then
+        if [[ $format == json || -n $history_db ]]; then
             PATH=$report_path require_commands python3 realpath || return 1
         fi
     fi
@@ -592,6 +612,10 @@ main() {
             fi
             cron_options=(--no-config --cpu-limit "$cpu_limit" --ram-limit "$ram_limit" --disk-limit "$disk_limit" --log "$log_file")
             if [[ $format == json ]]; then cron_options+=(--format json); fi
+            if [[ -n $history_db ]]; then
+                if [[ $history_db != /* ]]; then history_db=$PWD/$history_db; fi
+                cron_options+=(--history-db "$history_db")
+            fi
             if [[ -n $email ]]; then cron_options+=(--email "$email"); fi
             entry=$(cron_entry "$script_path" "${cron_options[@]}") || return 4
         fi
@@ -603,7 +627,7 @@ main() {
         fi
         return
     fi
-    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format"
+    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format" "$history_db"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
