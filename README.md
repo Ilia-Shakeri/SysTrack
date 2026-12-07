@@ -177,6 +177,8 @@ bash tests/check.sh
 
 The local suite needs Python 3 and ShellCheck. It covers live Linux reporting, failure paths, concurrent log writes, and schedule generation. [GitHub Actions](https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml) also installs, runs, and removes a job with a real cron daemon on Ubuntu.
 
+The [benchmark](docs/BENCHMARK.md) records measured p95 time and peak memory for text reports and JSON reports with SQLite history.
+
 ## License
 
 [MIT](LICENSE) · Ilia Shakeri
