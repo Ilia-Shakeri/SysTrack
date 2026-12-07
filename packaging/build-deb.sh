@@ -47,6 +47,7 @@ install -m 0644 -- "$repo/docs/ENGINEERING.md" "$repo/docs/ROADMAP.md" "$docs/do
 install -m 0644 -- "$repo/assets/systrack.svg" "$docs/assets/"
 install -m 0644 -- "$repo/assets/terminal-menu.png" "$repo/assets/resource-report.png" "$docs/assets/"
 install -m 0644 -- "$repo/observability/grafana-dashboard.json" "$docs/observability/"
+install -m 0644 -- "$repo/observability/alerts.yml" "$docs/observability/"
 chmod 0644 -- "$stage/DEBIAN/control" "$app/VERSION"
 package=$destination/systrack_${version}_all.deb
 dpkg-deb --root-owner-group --build "$stage" "$package" > /dev/null

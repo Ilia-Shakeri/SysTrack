@@ -1,0 +1,46 @@
+rule_files:
+  - alerts.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: up{job="systrack",instance="demo"}
+        values: '1+0x15'
+      - series: systrack_report_success{job="systrack",instance="demo"}
+        values: '1 0 0 0 1+0x11'
+      - series: systrack_disk_usage_percent{job="systrack",instance="demo",mount="/"}
+        values: '95+0x15'
+    alert_rule_test:
+      - {eval_time: 1m, alertname: SysTrackReportMissing, exp_alerts: []}
+      - eval_time: 2m
+        alertname: SysTrackReportMissing
+        exp_alerts:
+          - exp_labels: {job: systrack, instance: demo, severity: warning}
+            exp_annotations: {summary: Node Exporter is up and the SysTrack textfile is missing}
+      - {eval_time: 2m, alertname: SysTrackReportFailed, exp_alerts: []}
+      - eval_time: 3m
+        alertname: SysTrackReportFailed
+        exp_alerts:
+          - exp_labels: {job: systrack, instance: demo, severity: warning}
+            exp_annotations: {summary: SysTrack last report failed}
+      - {eval_time: 4m, alertname: SysTrackReportFailed, exp_alerts: []}
+      - {eval_time: 9m, alertname: SysTrackDiskUsageHigh, exp_alerts: []}
+      - eval_time: 10m
+        alertname: SysTrackDiskUsageHigh
+        exp_alerts:
+          - exp_labels: {job: systrack, instance: demo, mount: /, severity: warning}
+            exp_annotations: {summary: SysTrack disk usage is above ninety percent}
+  - interval: 1m
+    input_series:
+      - series: up{job="systrack",instance="demo"}
+        values: '1+0x760'
+      - series: systrack_last_report_timestamp_seconds{job="systrack",instance="demo"}
+        values: '0+0x760'
+    alert_rule_test:
+      - {eval_time: 12h34m, alertname: SysTrackReportStale, exp_alerts: []}
+      - {eval_time: 12h40m, alertname: SysTrackReportMissing, exp_alerts: []}
+      - eval_time: 12h36m
+        alertname: SysTrackReportStale
+        exp_alerts:
+          - exp_labels: {job: systrack, instance: demo, severity: warning}
+            exp_annotations: {summary: SysTrack report is older than twelve hours and thirty minutes}

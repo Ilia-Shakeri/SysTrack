@@ -151,6 +151,8 @@ Write a `.prom` file to the directory configured for the [Node Exporter textfile
 
 Create the directory first and give the exporter read access. SysTrack replaces the file atomically. It includes report age inputs, duration, health, CPU, RAM, and disk usage. Missing readings yield no sample for that metric. Import the [SysTrack dashboard](observability/grafana-dashboard.json) in Grafana and pick the Prometheus data source that scrapes your Node Exporter. [Grafana import guide](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/import-dashboards/)
 
+Load the [alert rules](observability/alerts.yml) in Prometheus and name the Node Exporter scrape job `systrack` for the missing-report rule. The stale threshold is twelve hours and thirty minutes for twice-daily jobs. Adjust it for a different schedule. Run `bash tests/prometheus-check.sh` in a source checkout to test firing and recovery with promtool. [Rule test reference](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
+
 ## Exit codes
 
 | Code | Meaning |

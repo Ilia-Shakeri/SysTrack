@@ -23,6 +23,8 @@ jobs:
             sudo apt-get install -y --no-install-recommends shellcheck cron
           fi
       - run: bash tests/check.sh
+      - name: Test Prometheus alert rules
+        run: bash tests/prometheus-check.sh
       - name: Exercise the cron daemon
         run: sudo bash tests/cron-live.sh
       - name: Test Debian package lifecycle
