@@ -29,3 +29,9 @@ The [daemon test](../tests/cron-live.sh) creates a temporary user on the Ubuntu 
 The suite tests local mail handoff with a fixture. Delivery to a real inbox and abrupt disk failure during an append remain unverified.
 
 [Return to the README](../README.md) · [Upgrade history](ROADMAP.md)
+
+## JSON report format
+
+`--format json` writes one object with `schema_version` equal to 1, a UTC `timestamp`, `metrics`, `thresholds_percent`, `alerts`, `mail_status`, `log_written`, and `exit_code`.
+
+Metric names include their units. CPU and RAM use percent, disks use KiB and percent, cumulative network counters use bytes, and uptime uses seconds. Missing numeric readings are `null`. A partial disk read keeps valid rows and sets `disk_complete` to false. The network status is `ok`, `no_default_interface`, or `unavailable`.

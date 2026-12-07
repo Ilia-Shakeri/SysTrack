@@ -18,6 +18,7 @@ Print one Linux resource report and append it to the log.
   --log FILE               Log path (default ~/SysTrack.log)
   --config FILE            Read settings from FILE
   --no-config              Skip loading saved settings
+  --format text|json       Choose the terminal output format
   --install-cron           Install or update the twice-daily cron job
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
@@ -108,20 +109,28 @@ default_interface() {
     '
 }
 
-collect_network() {
+network_fields() {
     local net_root=$1 interface rx tx
     interface=$(default_interface) || return 1
     if [[ -z $interface ]]; then
         interface=$(default_interface -6) || return 1
     fi
     if [[ -z $interface ]]; then
-        printf 'No default interface\n'
         return 0
     fi
     [[ $interface != */* && $interface != . && $interface != .. ]] || return 1
     read -r rx < "$net_root/$interface/statistics/rx_bytes" &&
         read -r tx < "$net_root/$interface/statistics/tx_bytes" || return 1
     [[ $rx =~ ^[0-9]+$ && $tx =~ ^[0-9]+$ ]] || return 1
+    printf '%s\t%s\t%s\n' "$interface" "$rx" "$tx"
+}
+
+format_network() {
+    local interface=$1 rx=$2 tx=$3
+    if [[ -z $interface ]]; then
+        printf 'No default interface\n'
+        return 0
+    fi
     printf '%s, ' "$interface"
     awk -v rx="$rx" -v tx="$tx" 'BEGIN {
         printf "received %.2f MiB, sent %.2f MiB (cumulative)\n", rx/1048576, tx/1048576
@@ -130,9 +139,15 @@ collect_network() {
 
 collect_uptime() {
     awk 'NR == 1 && $1 ~ /^[0-9]+([.][0-9]+)?$/ {
-        printf "%dd %02dh %02dm %02ds\n", int($1/86400), int($1/3600)%24, int($1/60)%60, int($1)%60
+        printf "%.0f\n", int($1)
         found = 1
     } END { if (!found) exit 1 }' "$1"
+}
+
+format_uptime() {
+    local seconds=$1
+    printf '%dd %02dh %02dm %02ds\n' "$((seconds/86400))" "$((seconds/3600%24))" \
+        "$((seconds/60%60))" "$((seconds%60))"
 }
 
 is_over() {
@@ -179,25 +194,35 @@ append_log() (
     printf '%s\n\n' "$report" >> "$log_file"
 )
 
+run_data() {
+    local launcher
+    launcher=$(realpath -e -- "${BASH_SOURCE[0]}") || return 1
+    python3 "${launcher%/*}/lib/systrack_data.py" "$@"
+}
+
 run_report() {
     local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
-    local timestamp value disks usage total used mount report metric_status=0 mail_status=0
+    local format=${6:-text} timestamp cpu ram disks usage total used mount report
+    local network interface='' rx='' tx='' uptime disk_complete=1 network_state=ok
+    local metric_status=0 mail_status=0 mail_result=disabled log_written=1 exit_code
     local -a lines alerts=()
     timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
     lines=("SysTrack report $timestamp")
 
-    if value=$(collect_cpu /proc/stat); then
-        lines+=("CPU Usage: $value%")
-        if is_over "$value" "$cpu_limit"; then alerts+=("CPU usage $value% exceeds $cpu_limit%."); fi
+    if cpu=$(collect_cpu /proc/stat); then
+        lines+=("CPU Usage: $cpu%")
+        if is_over "$cpu" "$cpu_limit"; then alerts+=("CPU usage $cpu% exceeds $cpu_limit%."); fi
     else
+        cpu=''
         lines+=('CPU Usage: Unavailable')
         metric_status=1
     fi
 
-    if value=$(collect_ram /proc/meminfo); then
-        lines+=("RAM Usage: $value%")
-        if is_over "$value" "$ram_limit"; then alerts+=("RAM usage $value% exceeds $ram_limit%."); fi
+    if ram=$(collect_ram /proc/meminfo); then
+        lines+=("RAM Usage: $ram%")
+        if is_over "$ram" "$ram_limit"; then alerts+=("RAM usage $ram% exceeds $ram_limit%."); fi
     else
+        ram=''
         lines+=('RAM Usage: Unavailable')
         metric_status=1
     fi
@@ -206,6 +231,7 @@ run_report() {
     if ! disks=$(collect_disks); then
         lines+=('  Some filesystem usage is unavailable.')
         metric_status=1
+        disk_complete=0
     fi
     if [[ -n $disks ]]; then
         while IFS=$'\t' read -r usage total used mount; do
@@ -214,32 +240,40 @@ run_report() {
         done <<< "$disks"
     fi
 
-    if value=$(collect_network /sys/class/net); then
-        lines+=("Network Usage: $value")
+    if network=$(network_fields /sys/class/net); then
+        IFS=$'\t' read -r interface rx tx <<< "$network"
+        if [[ -z $interface ]]; then network_state=no_default_interface; fi
+        lines+=("Network Usage: $(format_network "$interface" "$rx" "$tx")")
     else
+        network_state=unavailable
         lines+=('Network Usage: Unavailable')
         metric_status=1
     fi
 
-    if value=$(collect_uptime /proc/uptime); then
-        lines+=("Uptime: $value")
+    if uptime=$(collect_uptime /proc/uptime); then
+        lines+=("Uptime: $(format_uptime "$uptime")")
     else
+        uptime=''
         lines+=('Uptime: Unavailable')
         metric_status=1
     fi
 
     if (( metric_status )); then error 'One or more metrics are unavailable'; fi
     lines+=("${alerts[@]}")
+    if [[ -n $email ]]; then mail_result=not_needed; fi
     if [[ -n $email ]] && ! command -v mail > /dev/null; then
         lines+=('Alert mail unavailable: required mail command missing.')
+        mail_result=unavailable
         mail_status=3
     elif ((${#alerts[@]})); then
         if [[ -z $email ]]; then
             lines+=('Alert email disabled.')
         elif printf '%s\n' "${alerts[@]}" | mail -s 'SysTrack resource alert' "$email"; then
             lines+=('Alert accepted by local mail command.')
+            mail_result=accepted
         else
             lines+=('Alert mail handoff failed.')
+            mail_result=failed
             mail_status=3
         fi
     fi
@@ -252,10 +286,22 @@ run_report() {
     if ! append_log "$log_file" "$report"; then
         error "Could not write log: $log_file"
         metric_status=1
+        log_written=0
     fi
-    printf '%s\n' "$report" || return 1
-    if (( metric_status )); then return 1; fi
-    return "$mail_status"
+    exit_code=$mail_status
+    if (( metric_status )); then exit_code=1; fi
+    if [[ $format == json ]]; then
+        if ! printf '%s\0' "$timestamp" "$cpu" "$ram" "$disks" "$disk_complete" \
+            "$network_state" "$interface" "$rx" "$tx" "$uptime" "$cpu_limit" "$ram_limit" \
+            "$disk_limit" "$mail_result" "$log_written" "$exit_code" "${alerts[@]}" |
+            run_data report; then
+            error 'Could not write the JSON report'
+            return 1
+        fi
+    else
+        printf '%s\n' "$report" || return 1
+    fi
+    return "$exit_code"
 }
 
 cron_entry() {
@@ -442,7 +488,7 @@ run_menu() (
 main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0
-    local option key mode=report settings=0 script_path entry='' log_directory
+    local option key mode=report settings=0 script_path entry='' log_directory format=text
     local report_path=$PATH
     local -a cron_options
     local -A saved=() overrides=()
@@ -468,6 +514,14 @@ main() {
                 config_explicit=1
                 shift 2 ;;
             --no-config) config_file=''; config_explicit=0; shift ;;
+            --format)
+                if [[ ${2:-} != text && ${2:-} != json ]]; then
+                    error '--format requires text or json'
+                    return 2
+                fi
+                format=$2
+                ((settings += 1))
+                shift 2 ;;
             --email|--cpu-limit|--ram-limit|--disk-limit|--log)
                 key=${option#--}
                 if (($# < 2)) || ! valid_setting "$key" "$2"; then
@@ -499,6 +553,7 @@ main() {
     log_file=${saved[log]-$log_file}
 
     if [[ $mode == menu ]]; then
+        if [[ $format != text ]]; then error '--menu uses text output'; return 2; fi
         if [[ ! -t 0 || ! -t 2 ]]; then error '--menu requires a terminal'; return 2; fi
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         require_commands awk dirname mkdir mktemp mv rm rmdir whiptail || return 1
@@ -509,6 +564,9 @@ main() {
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         if [[ $mode == install ]]; then report_path=$CRON_PATH; fi
         PATH=$report_path require_commands awk date df flock ip mv sleep stat || return 1
+        if [[ $format == json ]]; then
+            PATH=$report_path require_commands python3 realpath || return 1
+        fi
     fi
 
     if [[ $mode != report ]]; then
@@ -533,6 +591,7 @@ main() {
                 return 4
             fi
             cron_options=(--no-config --cpu-limit "$cpu_limit" --ram-limit "$ram_limit" --disk-limit "$disk_limit" --log "$log_file")
+            if [[ $format == json ]]; then cron_options+=(--format json); fi
             if [[ -n $email ]]; then cron_options+=(--email "$email"); fi
             entry=$(cron_entry "$script_path" "${cron_options[@]}") || return 4
         fi
@@ -544,7 +603,7 @@ main() {
         fi
         return
     fi
-    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file"
+    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

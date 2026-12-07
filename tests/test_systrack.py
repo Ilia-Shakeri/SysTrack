@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import json
 import os
 from pathlib import Path
 import shutil
@@ -116,7 +117,7 @@ class SysTrackTests(unittest.TestCase):
             'run_report() { printf "%s\\n" "$@"; }; main --cpu-limit 91', cfg,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log)])
+        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text"])
         result = self.run_functions(
             'run_report() { printf "%s\\n" "$@"; }; main --config "$1" --no-config', cfg,
         )
@@ -156,7 +157,7 @@ class SysTrackTests(unittest.TestCase):
     def test_ram_and_uptime_validate_kernel_fields(self):
         mem = self.fixture("meminfo", "MemTotal: 4000 kB\nMemAvailable: 3000 kB\n")
         uptime = self.fixture("uptime", "90061.99 0.00\n")
-        result = self.run_functions('collect_ram "$1" && collect_uptime "$2"', mem, uptime)
+        result = self.run_functions('collect_ram "$1" && format_uptime "$(collect_uptime "$2")"', mem, uptime)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stdout, "25.00\n1d 01h 01m 01s\n")
         for malformed in ["MemTotal: 0\nMemAvailable: 0\n", "MemTotal: 10\n",
@@ -177,16 +178,16 @@ class SysTrackTests(unittest.TestCase):
                     printf '%s\n' 'blackhole default'
                 fi
             }
-            collect_network "$1"
+            network_fields "$1"
         """
         result = self.run_functions(commands, self.directory)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, "eth1, received 2.00 MiB, sent 0.50 MiB (cumulative)\n")
+        self.assertEqual(result.stdout, "eth1\t2097152\t524288\n")
         rx.write_text("bad\n", encoding="ascii")
         result = self.run_functions(commands, self.directory)
         self.assertEqual(result.returncode, 1, result)
-        result = self.run_functions('ip() { :; }; collect_network "$1"', self.directory)
-        self.assertEqual(result.stdout, "No default interface\n")
+        result = self.run_functions('ip() { :; }; network_fields "$1"', self.directory)
+        self.assertEqual(result.stdout, "")
 
     def test_disk_only_alert_mail_and_exact_thresholds(self):
         result = self.report_fixture("return 0")
@@ -230,7 +231,22 @@ class SysTrackTests(unittest.TestCase):
         self.assertIn("Alert mail unavailable", result.stdout)
         self.assertEqual(self.log.read_text(), result.stdout + "\n")
 
-    def report_fixture(self, mail_result, disk_limit="80", cpu_failed=False, disk_result=":"):
+    def test_json_report_keeps_partial_metrics_and_alerts(self):
+        result = self.report_fixture("return 0", cpu_failed=True, output_format="json")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        report = json.loads(result.stdout)
+        self.assertEqual(report["schema_version"], 1)
+        self.assertIsNone(report["metrics"]["cpu_percent"])
+        self.assertEqual(report["metrics"]["ram_percent"], 80.0)
+        self.assertEqual(report["metrics"]["disks"][0]["mount"], "/data archive")
+        self.assertEqual(report["metrics"]["network"]["status"], "no_default_interface")
+        self.assertEqual(report["mail_status"], "accepted")
+        self.assertEqual(report["exit_code"], 1)
+        self.assertEqual(len(report["alerts"]), 1)
+        self.assertTrue(report["log_written"])
+        self.assertIn("CPU Usage: Unavailable", self.log.read_text())
+
+    def report_fixture(self, mail_result, disk_limit="80", cpu_failed=False, disk_result=":", output_format="text"):
         cpu_result = "return 1" if cpu_failed else "printf '80.00\\n'"
         mail_check = "" if mail_result else """
             command() {
@@ -242,7 +258,7 @@ class SysTrackTests(unittest.TestCase):
             """
                 collect_cpu() { """ + cpu_result + """; }
                 collect_ram() { printf '80.00\\n'; }
-                collect_network() { printf 'No default interface\\n'; }
+                network_fields() { :; }
                 df() {
                     printf '%s\\n' '1K-blocks Used Use% Mounted on' \
                         '1000 900 90% /data archive' '1000 800 80% /' '0 0 - /empty'
@@ -254,9 +270,9 @@ class SysTrackTests(unittest.TestCase):
                     """ + (mail_result or ":") + """
                 }
                 """ + mail_check + """
-                main --email user+test@example.org --disk-limit "$2" --log "$1"
+                main --email user+test@example.org --disk-limit "$2" --format "$3" --log "$1"
             """,
-            self.log, disk_limit,
+            self.log, disk_limit, output_format,
         )
 
     def test_live_report_appends_one_snapshot_per_run(self):

@@ -91,6 +91,10 @@ If you ran the original version, review `crontab -l` for old unmarked jobs. Remo
 
 Use a log directory you control. SysTrack locks writes, rotates the active log before it grows past 10 MiB, and keeps the three newest backups as `.1`, `.2`, and `.3`. It preserves older timestamped `.bak` files. New logs are owner-only. Keep the adjacent `.lock` file in place during runs.
 
+## JSON output
+
+Use `./SysTrack.sh --format json` for tools that read structured output. This mode needs Python 3.9 or newer. It prints one versioned JSON object to stdout and keeps the regular text log. See the [report format](docs/ENGINEERING.md#json-report-format) for field details.
+
 ## Exit codes
 
 | Code | Meaning |
