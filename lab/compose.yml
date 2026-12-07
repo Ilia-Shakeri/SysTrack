@@ -1,0 +1,61 @@
+services:
+  collector:
+    networks: [backend]
+    build:
+      context: ..
+      dockerfile: lab/Dockerfile
+    depends_on:
+      - mailpit
+    cpus: 0.5
+    mem_limit: 256m
+    volumes:
+      - state:/state
+    healthcheck:
+      test: ["CMD-SHELL", "test -s /state/systrack.prom && test -s /state/dashboard/systrack.json"]
+      interval: 3s
+      timeout: 2s
+      retries: 12
+  node-exporter:
+    networks: [backend]
+    image: prom/node-exporter:v1.9.1@sha256:d00a542e409ee618a4edc67da14dd48c5da66726bbd5537ab2af9c1dfc442c8a
+    command: ["--collector.disable-defaults", "--collector.textfile", "--collector.textfile.directory=/state"]
+    volumes:
+      - state:/state:ro
+  prometheus:
+    networks: [backend, ui]
+    image: prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996
+    ports:
+      - "127.0.0.1:${SYSTRACK_PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ../observability/alerts.yml:/etc/prometheus/systrack-alerts.yml:ro
+  grafana:
+    networks: [backend, ui]
+    image: grafana/grafana:11.6.0@sha256:62d2b9d20a19714ebfe48d1bb405086081bc602aa053e28cf6d73c7537640dfb
+    depends_on:
+      collector:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${SYSTRACK_GRAFANA_PORT:-3000}:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_SECURITY_DISABLE_INITIAL_ADMIN_CREATION: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+    volumes:
+      - state:/state:ro
+      - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/systrack.yml:ro
+      - ./grafana-dashboards.yml:/etc/grafana/provisioning/dashboards/systrack.yml:ro
+  mailpit:
+    networks: [backend, ui]
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
+    ports:
+      - "127.0.0.1:${SYSTRACK_MAILPIT_PORT:-8025}:8025"
+volumes:
+  state:
+networks:
+  backend:
+    internal: true
+  ui: {}

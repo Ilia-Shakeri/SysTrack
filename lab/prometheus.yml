@@ -1,0 +1,9 @@
+global:
+  scrape_interval: 3s
+  evaluation_interval: 15s
+rule_files:
+  - systrack-alerts.yml
+scrape_configs:
+  - job_name: systrack
+    static_configs:
+      - targets: ['node-exporter:9100']

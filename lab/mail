@@ -1,0 +1,13 @@
+#!/usr/bin/env python3
+from email.message import EmailMessage
+import smtplib
+import sys
+
+subject, recipient = sys.argv[2:]
+message = EmailMessage()
+message["From"] = "systrack@example.test"
+message["To"] = recipient
+message["Subject"] = subject
+message.set_content(sys.stdin.read())
+with smtplib.SMTP("mailpit", 1025, timeout=5) as inbox:
+    inbox.send_message(message)

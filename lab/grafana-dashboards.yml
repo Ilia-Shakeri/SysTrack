@@ -1,0 +1,6 @@
+apiVersion: 1
+providers:
+  - name: SysTrack Lab
+    type: file
+    options:
+      path: /state/dashboard

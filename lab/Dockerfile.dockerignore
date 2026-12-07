@@ -1,0 +1,11 @@
+**
+!SysTrack.sh
+!VERSION
+!lib/
+!lib/*.py
+!observability/
+!observability/grafana-dashboard.json
+!lab/
+!lab/Dockerfile
+!lab/mail
+!lab/run.sh
