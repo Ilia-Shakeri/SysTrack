@@ -18,6 +18,7 @@ Disk reporting skips tmpfs, devtmpfs, squashfs, and iso9660. A system with no de
 
 - **Independent alerts.** A report keeps readings from other metrics when one fails. A disk can trigger an alert on its own. The report distinguishes a missing mail tool, a failed handoff, and successful acceptance by the local mail command.
 - **Locked rotation.** A separate lock file stays in place while the log rotates, so concurrent processes synchronize on the same file. Retention bounds the number of managed backups. Log file and backup paths must be regular files.
+- **Bounded failures.** Disk and route tools get five and two seconds per call. Mail gets fifteen seconds. A failed append rolls back to its starting size when the filesystem permits it. After an interrupted write, the next report starts on its own record boundary.
 - **Repeatable scheduling.** Install replaces the marked cron entry while preserving unrelated jobs. Cron gets absolute paths and a standard system command path. Install and removal serialize against other SysTrack updates. Manual crontab edits should happen between managed updates.
 
 ## Verification

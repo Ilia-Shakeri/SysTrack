@@ -49,7 +49,7 @@ class SysTrackTests(unittest.TestCase):
 
     def run_functions(self, commands, *arguments):
         return self.invoke(
-            "bash", "-c", 'source "$1"; shift; set -o pipefail; ' + commands,
+            "bash", "-c", 'source "$1"; shift; set -o pipefail; run_bounded() { shift; "$@"; }; ' + commands,
             "test", str(SCRIPT), *map(str, arguments),
         )
 
@@ -370,6 +370,48 @@ class SysTrackTests(unittest.TestCase):
         with self.log.open("wb") as stream:
             stream.write(b"old data\n")
             stream.truncate(10 * 1024 * 1024 - remaining)
+            stream.seek(-2, os.SEEK_END)
+            stream.write(b"\n\n")
+
+    def test_slow_disk_tool_times_out_and_keeps_good_metrics(self):
+        disk = self.fixture("bin/df", "#!/bin/sh\nprintf '%s\\n' '1K-blocks Used Use% Mounted on' '1000 200 20% /'\nsleep 30\n")
+        disk.chmod(0o700)
+        self.environment["PATH"] = str(disk.parent) + ":" + self.environment["PATH"]
+        result = self.run_script("--format", "json", "--log", self.log)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertFalse(data["metrics"]["disk_complete"])
+        self.assertEqual(data["metrics"]["disks"][0]["usage_percent"], 20)
+        self.assertIsNotNone(data["metrics"]["cpu_percent"])
+
+    def test_write_error_keeps_previous_log(self):
+        self.log.write_text("prior report\n\n", encoding="ascii")
+        result = self.run_functions("""
+            trap '' XFSZ
+            ulimit -f 1
+            printf -v payload '%8192s' x
+            append_log "$1" "$payload"
+        """, self.log)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(self.log.read_text(), "prior report\n\n")
+
+    def test_new_report_is_separated_from_interrupted_write(self):
+        self.log.write_text("prior report\n\n", encoding="ascii")
+        result = self.run_functions("""
+            printf() {
+                if [[ ${3:-} == broken ]]; then
+                    builtin printf %s partial
+                    kill -KILL "$BASHPID"
+                fi
+                builtin printf "$@"
+            }
+            append_log "$1" broken
+        """, self.log)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(self.log.read_text(), "prior report\n\npartial")
+        result = self.run_functions('append_log "$1" next', self.log)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.log.read_text(), "prior report\n\npartial\n\nnext\n\n")
 
     def test_rotation_bounds_backups_and_preserves_legacy_files(self):
         older_backups = [

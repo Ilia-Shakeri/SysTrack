@@ -91,9 +91,13 @@ collect_ram() {
     ' "$1"
 }
 
+run_bounded() {
+    timeout -k 1s "$@"
+}
+
 collect_disks() {
     local output status=0
-    output=$(df -kl --output=size,used,pcent,target -x tmpfs -x devtmpfs -x squashfs -x iso9660) || status=1
+    output=$(run_bounded 5s df -kl --output=size,used,pcent,target -x tmpfs -x devtmpfs -x squashfs -x iso9660) || status=1
     awk '
         NR == 1 { next }
         $1 == "0" && $2 == "0" && $3 == "-" { next }
@@ -113,7 +117,7 @@ collect_disks() {
 }
 
 default_interface() {
-    ip -o "$@" route show default | awk '
+    run_bounded 2s ip -o "$@" route show default | awk '
         !found {
             for (i = 1; i < NF; i++) {
                 if ($i == "dev") {
@@ -192,6 +196,7 @@ rotate_log() {
 append_log() (
     local log_file=$1 report=$2 lock_fd size=0 max_size=$((10 * 1024 * 1024))
     local lock_file=$log_file.lock record_size=$((${#report} + 2))
+    local separator=''
     umask 077
 
     regular_or_missing "$lock_file" || return 1
@@ -201,14 +206,22 @@ append_log() (
     if [[ -f $log_file ]]; then
         size=$(stat -c %s -- "$log_file") || return 1
     fi
+    if (( size )) && ! tail -c 2 -- "$log_file" | cmp -s - <(printf '\n\n'); then
+        separator=$'\n\n'
+    fi
     if (( record_size > max_size )); then
         error 'Report is too large for the log'
         return 1
     fi
-    if (( size > max_size - record_size )); then
+    if (( size > max_size - record_size - ${#separator} )); then
         rotate_log "$log_file" || return 1
+        separator=''
+        size=0
     fi
-    printf '%s\n\n' "$report" >> "$log_file"
+    if ! printf '%s%s\n\n' "$separator" "$report" >> "$log_file"; then
+        if [[ -f $log_file ]]; then truncate -s "$size" -- "$log_file" || return 1; fi
+        return 1
+    fi
 )
 
 run_data() {
@@ -314,7 +327,7 @@ run_report() {
     elif ((${#alerts[@]})); then
         if [[ -z $email ]]; then
             lines+=('Alert email disabled.')
-        elif printf '%s\n' "${alerts[@]}" | mail -s 'SysTrack resource alert' "$email" >&2; then
+        elif printf '%s\n' "${alerts[@]}" | run_bounded 15s mail -s 'SysTrack resource alert' "$email" >&2; then
             lines+=('Alert accepted by local mail command.')
             mail_result=accepted
         else
@@ -425,7 +438,7 @@ doctor() {
     local parent status=0 tool result last_report='' cron_state=unknown timer_state=unknown
     parent=$(dirname -- "$log_file") || return 1
     printf 'SysTrack doctor\nSettings: %s\n' "$config_state"
-    for tool in awk date df flock ip mv sleep stat timeout; do
+    for tool in awk cmp date df flock ip mv sleep stat tail timeout truncate; do
         if ! command -v "$tool" > /dev/null; then
             printf 'Tool missing: %s\n' "$tool"
             status=1
@@ -729,7 +742,7 @@ main() {
     if [[ $mode != remove ]]; then
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         if [[ $mode == install ]]; then report_path=$CRON_PATH; fi
-        PATH=$report_path require_commands awk date df flock ip mv sleep stat || return 1
+        PATH=$report_path require_commands awk cmp date df flock ip mv sleep stat tail timeout truncate || return 1
         if [[ $format == json || -n $history_db || -n $alert_state || -n $prometheus_file ]]; then
             PATH=$report_path require_commands python3 realpath || return 1
         fi
