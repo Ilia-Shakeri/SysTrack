@@ -125,6 +125,16 @@ Use `./SysTrack.sh --format json` for tools that read structured output. This mo
 
 History uses Python's SQLite support. It shows hourly CPU and RAM averages and peaks, plus peak usage per mount, for the last 24 hours in UTC. Each successful database write prunes samples older than 30 days. Add `--history-db` to cron installation to collect scheduled samples. Use a database path in a directory you control.
 
+## Prometheus and Grafana
+
+Write a `.prom` file to the directory configured for the [Node Exporter textfile collector](https://github.com/prometheus/node_exporter#textfile-collector).
+
+```bash
+./SysTrack.sh --prometheus-file "$HOME/node-exporter/systrack.prom"
+```
+
+Create the directory first and give the exporter read access. SysTrack replaces the file atomically. It includes report age inputs, duration, health, CPU, RAM, and disk usage. Missing readings yield no sample for that metric. Import the [SysTrack dashboard](observability/grafana-dashboard.json) in Grafana and pick the Prometheus data source that scrapes your Node Exporter. [Grafana import guide](https://grafana.com/docs/grafana/latest/visualizations/dashboards/build-dashboards/import-dashboards/)
+
 ## Exit codes
 
 | Code | Meaning |

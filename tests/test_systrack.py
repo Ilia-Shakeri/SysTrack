@@ -117,7 +117,7 @@ class SysTrackTests(unittest.TestCase):
             'run_report() { printf "%s\\n" "$@"; }; main --cpu-limit 91', cfg,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text", "", "", "3600"])
+        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text", "", "", "3600", ""])
         result = self.run_functions(
             'run_report() { printf "%s\\n" "$@"; }; main --config "$1" --no-config', cfg,
         )
@@ -288,6 +288,31 @@ class SysTrackTests(unittest.TestCase):
             "Disk usage for /archive is 90% and exceeds 80%.",
             "Disk usage for /archive has returned within its limit.",
         ])
+
+    def test_prometheus_export_matches_dashboard_queries(self):
+        metrics = self.directory / "systrack.prom"
+        result = self.run_functions("""
+            collect_cpu() { return 1; }
+            collect_ram() { printf '12.50\\n'; }
+            network_fields() { :; }
+            df() {
+                printf '%s\\n' '1K-blocks Used Use% Mounted on' '1000 123 13% /archive "old"'
+            }
+            main --log "$1" --format json --prometheus-file "$2"
+        """, self.log, metrics)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertTrue(json.loads(result.stdout)["prometheus_written"])
+        content = metrics.read_text()
+        self.assertIn("systrack_report_success 0\n", content)
+        self.assertNotRegex(content, r"(?m)^systrack_cpu_usage_percent ")
+        self.assertIn('systrack_disk_usage_percent{mount="/archive \\"old\\""} 13', content)
+        dashboard_file = SCRIPT.parent / "observability" / "grafana-dashboard.json"
+        dashboard = json.loads(dashboard_file.read_text())
+        self.assertEqual(len(dashboard["panels"]), 5)
+        for panel in dashboard["panels"]:
+            for query in panel["targets"]:
+                name = query["expr"].split()[-1]
+                self.assertIn(f"# TYPE {name} gauge", content)
 
     def report_fixture(self, mail_result, disk_limit="80", cpu_failed=False, disk_result=":", output_format="text"):
         cpu_result = "return 1" if cpu_failed else "printf '80.00\\n'"

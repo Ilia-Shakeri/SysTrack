@@ -1,5 +1,6 @@
 """Structured reports for SysTrack's Bash collectors."""
 
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -7,6 +8,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from tempfile import NamedTemporaryFile
 import time
 
 
@@ -17,7 +19,7 @@ def read_fields(stream):
 def read_snapshot(stream):
     (
         timestamp, cpu, ram, disks, disk_complete, network_state, interface, rx, tx,
-        uptime, cpu_limit, ram_limit, disk_limit, mail, log_written, exit_code, *alerts
+        uptime, cpu_limit, ram_limit, disk_limit, mail, log_written, exit_code, duration, *alerts
     ) = read_fields(stream)
     mounts = []
     for row in disks.split("\n") if disks else ():
@@ -29,6 +31,7 @@ def read_snapshot(stream):
     return {
         "schema_version": 1,
         "timestamp": timestamp,
+        "duration_seconds": int(duration),
         "metrics": {
             "cpu_percent": float(cpu) if cpu else None,
             "ram_percent": float(ram) if ram else None,
@@ -50,17 +53,17 @@ def read_snapshot(stream):
     }
 
 
-def check_database(path):
+def check_regular_file(path):
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
         return
     if not stat.S_ISREG(mode):
-        raise OSError(f"SQLite path must be a regular file: {path}")
+        raise OSError(f"Path must be a regular file: {path}")
 
 
 def save_history(path, snapshot):
-    check_database(path)
+    check_regular_file(path)
     with sqlite3.connect(path, timeout=10) as connection:
         connection.execute("""
             CREATE TABLE IF NOT EXISTS snapshots (
@@ -80,7 +83,7 @@ def save_history(path, snapshot):
 
 
 def show_history(path):
-    check_database(path)
+    check_regular_file(path)
     since = "timestamp >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now', '-24 hours')"
     with sqlite3.connect(path.absolute().as_uri() + "?mode=ro", uri=True) as connection:
         buckets = connection.execute(f"""
@@ -111,7 +114,7 @@ def show_history(path):
 
 
 def send_stateful_alert(path, recipient, cooldown, stream):
-    check_database(path)
+    check_regular_file(path)
     _, *fields = read_fields(stream)
     observed = dict(zip(fields[::2], fields[1::2]))
     now = int(time.time())
@@ -151,6 +154,44 @@ def send_stateful_alert(path, recipient, cooldown, stream):
     return "accepted"
 
 
+def escape_label(value):
+    return value.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+
+
+def write_prometheus(path, snapshot):
+    check_regular_file(path)
+    metrics = snapshot["metrics"]
+    timestamp = int(datetime.fromisoformat(snapshot["timestamp"].replace("Z", "+00:00")).timestamp())
+    gauges = (
+        ("last_report_timestamp_seconds", "Start time of the last SysTrack report.", [("", timestamp)]),
+        ("report_duration_seconds", "Time spent collecting and logging the last report.", [("", snapshot["duration_seconds"])]),
+        ("report_success", "Whether the last report completed with exit status zero.", [("", int(snapshot["exit_code"] == 0))]),
+        ("cpu_usage_percent", "Busy share of CPU time.", [("", metrics["cpu_percent"])]),
+        ("ram_usage_percent", "Used share of memory.", [("", metrics["ram_percent"])]),
+        ("disk_usage_percent", "Used share of a local filesystem.", [
+            ('{mount="' + escape_label(disk["mount"]) + '"}', disk["usage_percent"])
+            for disk in metrics["disks"]
+        ]),
+    )
+    temporary = None
+    try:
+        with NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=path.parent, prefix=".systrack-", delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            for key, help_text, values in gauges:
+                name = "systrack_" + key
+                output.write(f"# HELP {name} {help_text}\n# TYPE {name} gauge\n")
+                for labels, value in values:
+                    if value is not None:
+                        output.write(f"{name}{labels} {value}\n")
+        temporary.chmod(0o644)
+        os.replace(temporary, path)
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def main():
     os.umask(0o077)
     action, *arguments = sys.argv[1:]
@@ -159,12 +200,12 @@ def main():
             file, recipient, cooldown = arguments
             print(send_stateful_alert(Path(file), recipient, int(cooldown), sys.stdin.buffer))
             return 0
-        if action not in ("report", "history") or len(arguments) != 1:
-            sys.exit("Unknown SysTrack data action")
-        (file,) = arguments
-        if action == "history":
-            show_history(Path(file))
+        if action == "history" and len(arguments) == 1:
+            show_history(Path(arguments[0]))
             return 0
+        if action != "report" or len(arguments) != 2:
+            sys.exit("Unknown SysTrack data action")
+        file, prometheus_file = arguments
         snapshot = read_snapshot(sys.stdin.buffer)
     except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"SysTrack data: {error}")
@@ -177,6 +218,14 @@ def main():
         except (OSError, sqlite3.Error) as error:
             print(f"SysTrack history: {error}", file=sys.stderr)
             snapshot["history_written"] = False
+            snapshot["exit_code"] = status = 1
+    if prometheus_file:
+        try:
+            write_prometheus(Path(prometheus_file), snapshot)
+            snapshot["prometheus_written"] = True
+        except OSError as error:
+            print(f"SysTrack Prometheus export: {error}", file=sys.stderr)
+            snapshot["prometheus_written"] = False
             snapshot["exit_code"] = status = 1
     print(json.dumps(snapshot, separators=(",", ":")))
     return status

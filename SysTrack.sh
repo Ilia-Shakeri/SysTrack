@@ -24,6 +24,7 @@ Print one Linux resource report and append it to the log.
   --history                Summarize the last 24 hours in that file
   --alert-state FILE       Track repeat alerts and recovery in a SQLite file
   --alert-cooldown SEC     Wait before repeating an alert (default 3600)
+  --prometheus-file FILE   Write a Node Exporter .prom textfile
   --install-cron           Install or update the twice-daily cron job
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
@@ -208,6 +209,7 @@ run_data() {
 run_report() {
     local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
     local format=${6:-text} history_db=${7:-} alert_state=${8:-} cooldown=${9:-3600}
+    local prometheus_file=${10:-} started=$SECONDS
     local timestamp cpu ram disks usage total used mount report json alarm
     local network interface='' rx='' tx='' uptime disk_complete=1 network_state=ok
     local metric_status=0 mail_status=0 mail_result=disabled log_written=1 exit_code
@@ -323,11 +325,11 @@ run_report() {
     fi
     exit_code=$mail_status
     if (( metric_status )); then exit_code=1; fi
-    if [[ $format == json || -n $history_db ]]; then
+    if [[ $format == json || -n $history_db || -n $prometheus_file ]]; then
         if ! json=$(printf '%s\0' "$timestamp" "$cpu" "$ram" "$disks" "$disk_complete" \
             "$network_state" "$interface" "$rx" "$tx" "$uptime" "$cpu_limit" "$ram_limit" \
-            "$disk_limit" "$mail_result" "$log_written" "$exit_code" "${alerts[@]}" |
-            run_data report "$history_db"); then
+            "$disk_limit" "$mail_result" "$log_written" "$exit_code" "$((SECONDS - started))" "${alerts[@]}" |
+            run_data report "$history_db" "$prometheus_file"); then
             exit_code=1
         fi
     fi
@@ -525,7 +527,7 @@ main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0
     local option key mode=report settings=0 script_path entry='' log_directory format=text history_db=''
-    local alert_state='' cooldown=3600 cooldown_set=0
+    local alert_state='' cooldown=3600 cooldown_set=0 prometheus_file=''
     local report_path=$PATH
     local -a cron_options
     local -A saved=() overrides=()
@@ -578,6 +580,14 @@ main() {
                 cooldown_set=1
                 ((settings += 1))
                 shift 2 ;;
+            --prometheus-file)
+                if (($# < 2)) || [[ $2 != *.prom || ${2##*/} == .* ]]; then
+                    error '--prometheus-file requires a visible .prom file'
+                    return 2
+                fi
+                prometheus_file=$2
+                ((settings += 1))
+                shift 2 ;;
             --email|--cpu-limit|--ram-limit|--disk-limit|--log)
                 key=${option#--}
                 if (($# < 2)) || ! valid_setting "$key" "$2"; then
@@ -623,7 +633,7 @@ main() {
     fi
 
     if [[ $mode == menu ]]; then
-        if [[ $format != text || -n $history_db || -n $alert_state ]]; then
+        if [[ $format != text || -n $history_db || -n $alert_state || -n $prometheus_file ]]; then
             error '--menu uses standard text reports'
             return 2
         fi
@@ -637,7 +647,7 @@ main() {
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         if [[ $mode == install ]]; then report_path=$CRON_PATH; fi
         PATH=$report_path require_commands awk date df flock ip mv sleep stat || return 1
-        if [[ $format == json || -n $history_db || -n $alert_state ]]; then
+        if [[ $format == json || -n $history_db || -n $alert_state || -n $prometheus_file ]]; then
             PATH=$report_path require_commands python3 realpath || return 1
         fi
     fi
@@ -673,6 +683,10 @@ main() {
                 if [[ $alert_state != /* ]]; then alert_state=$PWD/$alert_state; fi
                 cron_options+=(--alert-state "$alert_state" --alert-cooldown "$cooldown")
             fi
+            if [[ -n $prometheus_file ]]; then
+                if [[ $prometheus_file != /* ]]; then prometheus_file=$PWD/$prometheus_file; fi
+                cron_options+=(--prometheus-file "$prometheus_file")
+            fi
             if [[ -n $email ]]; then cron_options+=(--email "$email"); fi
             entry=$(cron_entry "$script_path" "${cron_options[@]}") || return 4
         fi
@@ -684,7 +698,8 @@ main() {
         fi
         return
     fi
-    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format" "$history_db" "$alert_state" "$cooldown"
+    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format" "$history_db" \
+        "$alert_state" "$cooldown" "$prometheus_file"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
