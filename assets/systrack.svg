@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <title>SysTrack</title>
+  <rect x="8" y="8" width="112" height="112" rx="25" fill="#102032" stroke="#59758A" stroke-width="2"/>
+  <path d="M30 49V34H45M83 94H98V79" fill="none" stroke="#59758A" stroke-linecap="round" stroke-linejoin="round" stroke-width="4"/>
+  <path d="M29 79H44L56 58L69 71L84 45H99" fill="none" stroke="#77F2C3" stroke-linecap="round" stroke-linejoin="round" stroke-width="7"/>
+  <circle cx="99" cy="45" r="5" fill="#E0FFEF"/>
+</svg>

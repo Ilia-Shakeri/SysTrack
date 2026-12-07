@@ -1,0 +1,31 @@
+# SysTrack engineering notes
+
+SysTrack runs one report per invocation. Its [Bash entry point](../SysTrack.sh) validates options, collects Linux metrics, checks thresholds, hands off alerts, and writes the report to the log and terminal. The same entry point handles explicit cron setup and removal.
+
+## Metric sources
+
+| Metric | Source | Reported value |
+| --- | --- | --- |
+| CPU | Two `/proc/stat` samples, one second apart | Busy share of aggregate CPU time. Idle and iowait count as idle. |
+| Memory | `/proc/meminfo` | Share of total memory outside `MemAvailable`. |
+| Disk | GNU `df` in local-filesystem mode | Used and total KiB and usage percent per mount. Includes readable rows if another mount fails. |
+| Network | Default routes from `ip` and counters under `/sys/class/net` | Cumulative received and sent MiB on the first usable default interface. IPv4 takes precedence when available. |
+| Uptime | `/proc/uptime` | Elapsed days, hours, minutes, and seconds. |
+
+Disk reporting skips tmpfs, devtmpfs, squashfs, and iso9660. A system with no default network interface reports that state. Invalid or missing readings are marked in the report and produce a nonzero exit.
+
+## Reliability choices
+
+- **Independent alerts.** A report keeps readings from other metrics when one fails. A disk can trigger an alert on its own. The report distinguishes a missing mail tool, a failed handoff, and successful acceptance by the local mail command.
+- **Locked rotation.** A separate lock file stays in place while the log rotates, so concurrent processes synchronize on the same file. Retention bounds the number of managed backups. Log file and backup paths must be regular files.
+- **Repeatable scheduling.** Install replaces the marked cron entry while preserving unrelated jobs. Cron gets absolute paths and a standard system command path. Install and removal serialize against other SysTrack updates. Manual crontab edits should happen between managed updates.
+
+## Verification
+
+The [local test suite](../tests/test_systrack.py) covers live Linux metrics, malformed and partial inputs, thresholds, mail failures, simultaneous log writes, archive retention, and scheduler errors. Run the suite and ShellCheck with `bash tests/check.sh`.
+
+The [daemon test](../tests/cron-live.sh) creates a temporary user on the Ubuntu runner, installs the job twice, shortens the schedule for the test, waits for the report, and verifies that removal preserves the user's unrelated job. See the [GitHub Actions workflow](https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml).
+
+The suite tests local mail handoff with a fixture. Delivery to a real inbox and abrupt disk failure during an append remain unverified.
+
+[Return to the README](../README.md) · [Upgrade history](ROADMAP.md)

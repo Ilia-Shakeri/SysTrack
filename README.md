@@ -1,12 +1,17 @@
-# SysTrack
+<p align="center">
+  <img src="assets/systrack.svg" width="108" height="108" alt="">
+</p>
+<h1 align="center">SysTrack</h1>
+<p align="center">Linux resource monitoring from a single Bash script.</p>
+<p align="center">
+  <a href="https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml"><img src="https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml/badge.svg?branch=main" alt="GitHub Actions checks for the main branch"></a>
+</p>
 
-SysTrack prints a Linux resource report and appends it to a log. It can hand off alerts to a local mail command.
+SysTrack measures CPU, memory, disk usage, network traffic, and uptime. Each run prints one report and saves it to a rotating log. Add thresholds, email alerts, or a twice-daily cron job as needed. Normal runs need no setup beyond the Linux tools listed below.
 
-## Requirements
+## Quick start
 
-Run on Linux with Bash, GNU coreutils, awk, iproute2, util-linux (`flock`), and readable procfs and sysfs. Email alerts need a configured `mail` command that accepts `-s` for the subject.
-
-## Run
+Use Linux with Bash, GNU coreutils, awk, iproute2 (`ip`), util-linux (`flock`), and readable `/proc` and `/sys`.
 
 ```bash
 git clone https://github.com/Ilia-Shakeri/SysTrack.git
@@ -14,50 +19,85 @@ cd SysTrack
 ./SysTrack.sh
 ```
 
-The default log is `~/SysTrack.log`. Use explicit options for email, limits, and a different log file.
+Reports go to the terminal and `~/SysTrack.log`.
+
+Sample report from a Linux run (excerpt)
+
+```text
+SysTrack report 2026-12-07T08:09:07Z
+CPU Usage: 8.13%
+RAM Usage: 21.79%
+Disk Usage (KiB):
+  /: 4% (39030704 / 1055762868)
+Network Usage: eth0, received 2.95 MiB, sent 0.06 MiB (cumulative)
+Uptime: 2d 00h 48m 30s
+```
+
+## Configure a run
 
 ```bash
-./SysTrack.sh --email ops@example.org --cpu-limit 85 --ram-limit 90 --disk-limit 85.5
-./SysTrack.sh --log "$HOME/reports/SysTrack.log"
+mkdir -p "$HOME/reports"
+./SysTrack.sh --log "$HOME/reports/SysTrack.log" --cpu-limit 85 --ram-limit 90 --disk-limit 85.5
 ./SysTrack.sh --help
 ```
 
-Create the parent directory first when using a custom log path. CPU usage uses a one-second sample. RAM usage is based on available memory. Disk usage is per local filesystem and skips tmpfs, devtmpfs, squashfs, and iso9660. If a disk read partly fails, the report includes the measurements it could read. Network values are cumulative MiB on the first usable default interface, preferring IPv4. A system with no default interface reports that state.
+| Option | Effect |
+| --- | --- |
+| `--cpu-limit PERCENT` | Set the CPU alert threshold. Default 80. |
+| `--ram-limit PERCENT` | Set the memory alert threshold. Default 80. |
+| `--disk-limit PERCENT` | Set the alert threshold for each local filesystem. Default 80. |
+| `--log FILE` | Choose the report log. Its parent directory must exist. |
+| `--email ADDRESS` | Hand off threshold alerts to a configured local `mail` command. |
 
-CPU, RAM, and disk limits default to 80%. An alert triggers when the displayed usage exceeds its limit. Local mail acceptance means the mail command returned success. A missing mail command is recorded in the report. Check your mail system for delivery evidence.
+Thresholds accept 0 to 100 with up to two decimal places. An alert fires when the reported value exceeds its limit.
 
-| Exit | Meaning |
+### Email alerts
+
+```bash
+./SysTrack.sh --email ops@example.org --disk-limit 85
+```
+
+Replace the example address and configure a local `mail` command that supports `-s`. The script records whether that command accepts the alert. Inbox delivery depends on your mail system.
+
+### Schedule a report
+
+On Debian or Ubuntu with a running cron service, install the job for your user.
+
+```bash
+./SysTrack.sh --install-cron --disk-limit 85
+crontab -l
+```
+
+The job runs at midnight and noon in the daemon's timezone. It keeps one marked entry with absolute paths and uses standard system directories to find its tools. Run install again to update options or after moving the script. Use `./SysTrack.sh --remove-cron` to remove it.
+
+If you ran the original version, review `crontab -l` for old unmarked jobs. Remove old lines you recognize with `crontab -e` after any managed update finishes. The installer preserves unmarked jobs.
+
+### Logs
+
+Use a log directory you control. SysTrack locks writes, rotates the active log before it grows past 10 MiB, and keeps the three newest backups as `.1`, `.2`, and `.3`. It preserves older timestamped `.bak` files. New logs are owner-only. Keep the adjacent `.lock` file in place during runs.
+
+## Exit codes
+
+| Code | Meaning |
 | --- | --- |
 | 0 | Requested action completed |
 | 1 | Metric, dependency, or log failure |
 | 2 | Invalid arguments |
-| 3 | Mail handoff failed or mail command missing |
+| 3 | Mail command missing or handoff failed |
 | 4 | Cron setup or update failed |
 
-If metrics or logging fail along with mail, the report exits with code 1 and includes the mail status.
+Partial reports keep available readings. If collection or logging fails alongside mail, exit code 1 takes precedence and the report shows the mail status.
 
-## Schedule
+## How it was built and tested
 
-On Debian or Ubuntu, use a running `cron` service and the current user's `crontab` command. Install the job explicitly. It runs at midnight and noon in the cron daemon's timezone.
+SysTrack started as an early programming project. Its next iteration focused on unattended runs, reliable alerts, and safe updates to logs and cron. The [engineering notes](docs/ENGINEERING.md) explain those choices. The [upgrade roadmap](docs/ROADMAP.md) records the work and acceptance checks.
 
 ```bash
-./SysTrack.sh --install-cron --email ops@example.org --disk-limit 85
-crontab -l
-./SysTrack.sh --remove-cron
+bash tests/check.sh
 ```
 
-Omit `--email` to schedule reports without email. Scheduled jobs find their tools in standard system directories such as `/usr/bin` and `/usr/local/bin`. Installation checks those paths and saves the settings in one marked entry at the top of the crontab, where the job uses the daemon's default shell. Run the install command again to update settings or after moving the script. Removal deletes that marked entry. Normal report runs leave the crontab alone. Let an install or removal finish before editing the same crontab by hand.
+The local suite needs Python 3 and ShellCheck. It covers live Linux reporting, failure paths, concurrent log writes, and schedule generation. [GitHub Actions](https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml) also installs, runs, and removes a job with a real cron daemon on Ubuntu.
 
-When upgrading from the original script, use `crontab -e` to remove any old unmarked lines you recognize, such as `0 */12 * * * /home/yourname/SysTrack.sh`. The managed installer preserves unmarked entries.
+## License
 
-## Logs
-
-SysTrack rotates the active log before a report would grow it past 10 MiB. It keeps three backups, with `.1` as the newest. Backups from older versions with a timestamp and `.bak` stay in place.
-
-Use a log directory you control. The log and its backups must be regular files. SysTrack serializes writes and rotation using the adjacent `.lock` file. Keep that file in place during runs. New log files use owner-only permissions.
-
-## Checks
-
-Run `bash tests/check.sh` on Linux with Python 3 and ShellCheck. Tests use isolated paths, fake mail, and a fake crontab for updates. With Debian or Ubuntu's `crontab` installed, the suite also dry-runs the generated schedule. The report test uses live Linux metrics. CI also installs, runs, and removes the scheduled job under a temporary user on its Ubuntu runner.
-
-See [the upgrade roadmap](docs/ROADMAP.md) for checkpoints and test results.
+[MIT](LICENSE) · Ilia Shakeri

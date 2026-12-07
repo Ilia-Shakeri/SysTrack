@@ -1,17 +1,17 @@
-# SysTrack upgrade roadmap
+# SysTrack upgrade history
 
-SysTrack is a small Linux resource monitor. Keep the Bash entry point, CPU and RAM monitoring, disk and network reporting, uptime, email alerts, and support for scheduled runs.
+SysTrack grew from an early Bash script into an unattended Linux resource monitor. This page records the original audit, the upgrade plan, and the tests used to close each step. See the [README](../README.md) for current usage and the [engineering notes](ENGINEERING.md) for design details.
 
-## Baseline review
+## Original audit
 
-- [SysTrack.sh]: Email input loops on EOF. Unattended runs can hang.
-- [SysTrack.sh]: CPU, RAM, disk, and network reads depend on fragile text fields. Reports can contain wrong or empty values.
-- [SysTrack.sh]: Disk alerts are built in a pipeline subshell. The mail step loses them.
-- [SysTrack.sh]: The script logs mail success after a failed send. Operators get false status.
-- [SysTrack.sh]: Log rotation runs without a lock or retention limit. Runs can race and backups can fill the disk.
-- [SysTrack.sh]: Each run appends another cron entry. The job can point to the wrong path and prompt for input.
-- [README.md]: Setup ends inside a code block and omits Linux tool requirements. Users lack a complete setup path.
-- [.github/workflows]: The repo has no automated checks. Regressions can slip through.
+| Original issue | Upgrade |
+| --- | --- |
+| Email prompt looped at EOF and scheduled runs could hang. | A plain run is noninteractive, with email enabled by an explicit option. |
+| Resource parsing relied on loosely matched text fields. | The collectors read structured Linux sources and flag invalid readings. |
+| Disk alerts were lost in a pipeline and failed mail appeared successful. | Alerts survive disk collection, and the report records the local mail command's result. |
+| Log rotation could race and backups accumulated. | A shared lock serializes rotation and writes, and retention is bounded. |
+| Each run added a cron entry and could point at the wrong path. | Explicit install and removal manage one entry with absolute paths. |
+| Setup instructions were incomplete and updates had no automated checks. | The README covers setup and the Linux workflow runs lint, tests, and real cron. |
 
 ## Steps and acceptance checks
 
@@ -24,7 +24,7 @@ SysTrack is a small Linux resource monitor. Keep the Bash entry point, CPU and R
 | 4. Cron management | Make installation and removal explicit and repeatable. Preserve other entries and handle paths safely. | Exercise install, reinstall, removal, existing jobs, paths with special characters, and scheduler failures. |
 | 5. Final review | Review all code and docs, run the full suite, score the result, and fix any remaining gaps. | Verify the pushed revision and CI. Record what was exercised locally, what ran in CI, and any external integration still unverified. |
 
-For each step, run its checks, update the docs with the result, commit, push, and verify the remote revision before moving on. Wait for CI once checks are available. Repeat the final review, fixes, and checks until the evidence supports a score above 95/100.
+Each step had a test, documentation, commit, and push checkpoint. Once CI was available, the remote workflow also had to pass before the next step.
 
 ## Scorecard
 
@@ -36,7 +36,7 @@ For each step, run its checks, update the docs with the result, commit, push, an
 | Scheduling and migration | 15 |
 | Tests, CI, and documentation | 20 |
 
-Subtract points for uncovered failures or gaps in verification. A total above 95 requires passing the automated gates and a live Linux report. Record external mail delivery and cron daemon checks separately so the score can be verified.
+The review deducted points for gaps in verification and required passing automated checks and live Linux output to score above 95. It tracked real cron execution and external mail delivery separately.
 
 ## Checkpoints
 
@@ -50,7 +50,7 @@ Subtract points for uncovered failures or gaps in verification. A total above 95
 
 ## Final review
 
-**96/100 (9.6/10)** for the documented Linux and Debian/Ubuntu cron scope.
+The reliability upgrade scored **96/100 (9.6/10)** for the documented Linux and Debian/Ubuntu cron scope. The [final upgrade run on GitHub Actions](https://github.com/Ilia-Shakeri/SysTrack/actions/runs/47774855085) passed the Linux suite and real cron test for `de70b46`.
 
 | Area | Score | Evidence and gaps |
 | --- | ---: | --- |
@@ -59,3 +59,7 @@ Subtract points for uncovered failures or gaps in verification. A total above 95
 | Log integrity and retention | 14/15 | Tests cover the size boundary, archive order, concurrent rotation, and blocked writes. Abrupt disk failure during an append remains untested. |
 | Scheduling and migration | 14/15 | The daemon integration exercises install, repeat install, report creation, and removal with an unrelated job present. Hand edits made during a managed update can still race. |
 | Tests, CI, and documentation | 20/20 | Linux CI runs syntax checks, ShellCheck, the test suite, and the daemon integration. The README covers setup, upgrades, and exit codes. |
+
+## Documentation refresh
+
+The README now includes the SysTrack mark, an example from a live Linux run, and a quick start. The engineering notes explain the metric sources and reliability decisions. Verification covered all local document links, light and dark README previews, and the seventeen-test Linux suite.
