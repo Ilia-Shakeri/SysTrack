@@ -44,3 +44,4 @@ Subtract points for uncovered failures or gaps in verification. A total above 95
 - Step 1. `bash tests/check.sh` passed on Ubuntu 24.04. Git reported LF endings for the launcher. The `Linux checks` workflow runs the same gate on pushes and pull requests.
 - Step 2. Bash syntax, ShellCheck, and seven tests passed on Ubuntu 24.04. Coverage includes a live report, disk-only mail, threshold equality, malformed metrics, IPv6 fallback, and mail failure.
 - Step 3. The Linux gate passed ten tests, including the 10 MiB boundary, backup order, legacy backups, 12 concurrent writers, lock failure, and invalid log paths.
+- Step 4. The Linux gate passed fourteen tests. Ubuntu's `crontab -n` accepted the generated line. The suite also ran that command without a terminal and verified idempotent install, removal, unmarked entries, invalid paths, and scheduler errors.

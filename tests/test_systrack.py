@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -8,6 +9,27 @@ import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "SysTrack.sh"
+CRONTAB_FIXTURE = """
+    crontab() {
+        if [[ $1 == -l ]]; then
+            if [[ -n $CRON_READ_ERROR ]]; then
+                printf '%s\n' "$CRON_READ_ERROR" >&2
+                return 1
+            fi
+            if [[ ! -f $HOME/crontab ]]; then
+                printf 'no crontab for test\n' >&2
+                return 1
+            fi
+            cat -- "$HOME/crontab"
+        else
+            if [[ -n $CRON_WRITE_ERROR ]]; then
+                printf '%s\n' "$CRON_WRITE_ERROR" >&2
+                return 1
+            fi
+            cp -- "$1" "$HOME/crontab" && printf 'write\n' >> "$HOME/cron-writes"
+        fi
+    }
+"""
 
 
 class SysTrackTests(unittest.TestCase):
@@ -48,6 +70,7 @@ class SysTrackTests(unittest.TestCase):
             ("--email", "-option@example.com"), ("--email", "two..dots@example.com"),
             ("--email", "name@-invalid.example"), ("--email", "valid@example.com\nextra"),
             ("--cpu-limit", "100.01"), ("--ram-limit", "-1"), ("--disk-limit", "abc"),
+            ("--remove-cron", "--log", "a"), ("--install-cron", "--remove-cron"),
         ]
         for arguments in cases:
             with self.subTest(arguments=arguments):
@@ -223,6 +246,81 @@ class SysTrackTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result)
         self.assertIn("Could not write log", result.stderr)
         self.assertIn("SysTrack report ", result.stdout)
+
+    def cron(self, *arguments):
+        return self.run_functions(CRONTAB_FIXTURE + '\nmain "$@"', *arguments)
+
+    def test_cron_install_is_idempotent_and_preserves_other_jobs(self):
+        other_entries = (
+            "# Comments and blank lines stay\n\n"
+            "MAILTO=\"\"\n"
+            "17 * * * * /usr/bin/true\n"
+            "0 */12 * * * /home/test/SysTrack.sh\n"
+            "# Example suffix # SysTrack managed\n"
+        )
+        current = self.fixture("crontab", other_entries)
+        writes = self.directory / "cron-writes"
+        for _ in range(2):
+            result = self.cron("--install-cron", "--log", self.log)
+            self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(writes.read_text(), "write\n")
+        self.assertTrue(current.read_text().startswith(other_entries))
+        self.assertIn("0 */12 * * * /bin/bash -c", current.read_text())
+
+        result = self.cron("--ram-limit", "100.00", "--install-cron", "--log", self.log)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(len(current.read_text().splitlines()), len(other_entries.splitlines()) + 1)
+        self.assertIn("100.00", current.read_text())
+        result = self.cron("--remove-cron")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(current.read_text(), other_entries)
+        self.assertEqual(writes.read_text(), "write\n" * 3)
+
+    def test_cron_reports_list_write_and_log_path_failures(self):
+        result = self.cron("--remove-cron")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertFalse((self.directory / "crontab").exists())
+
+        result = self.cron("--install-cron", "--log", self.directory / "missing" / "log")
+        self.assertEqual(result.returncode, 4, result)
+        self.assertIn("Invalid log path", result.stderr)
+        self.assertFalse((self.directory / "crontab").exists())
+
+        current = self.fixture("crontab", "17 * * * * /usr/bin/true\n")
+        for setting in ("CRON_READ_ERROR", "CRON_WRITE_ERROR"):
+            with self.subTest(setting=setting):
+                self.environment[setting] = "permission denied"
+                result = self.cron("--install-cron", "--log", self.log)
+                self.assertEqual(result.returncode, 4, result)
+                self.assertIn("Could not update crontab", result.stderr)
+                self.assertEqual(current.read_text(), "17 * * * * /usr/bin/true\n")
+                self.assertFalse((self.directory / "cron-writes").exists())
+                del self.environment[setting]
+
+    def test_cron_quotes_paths_and_runs_without_terminal(self):
+        script = self.directory / "sys track 'special'%.sh"
+        shutil.copyfile(SCRIPT, script)
+        log = self.directory / "report 'Q' $(literal) %\\abc\nsecond line.log"
+        result = self.run_functions('cron_entry "$1" --log "$2"', script, log)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        self.assertNotIn("%", result.stdout)
+        current = self.fixture("schedule", result.stdout)
+        if shutil.which("crontab"):
+            result = self.invoke("crontab", "-n", str(current))
+            self.assertEqual(result.returncode, 0, result)
+        command = current.read_text().split(maxsplit=5)[5]
+        result = self.invoke("sh", "-c", command)
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("SysTrack report ", log.read_text())
+
+    def test_cron_can_create_first_entry(self):
+        result = self.cron("--install-cron")
+        self.assertEqual(result.returncode, 0, result)
+        current = (self.directory / "crontab").read_text()
+        self.assertIn("0 */12 * * *", current)
+        self.assertIn(str(self.directory / "SysTrack.log"), current)
 
 
 if __name__ == "__main__":

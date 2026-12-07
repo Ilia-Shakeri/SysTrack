@@ -3,6 +3,8 @@
 usage() {
     cat <<'EOF'
 Usage: SysTrack.sh [options]
+       SysTrack.sh --install-cron [options]
+       SysTrack.sh --remove-cron
 
 Print one Linux resource report and append it to the log.
 
@@ -11,10 +13,12 @@ Print one Linux resource report and append it to the log.
   --ram-limit PERCENT      RAM limit (default 80)
   --disk-limit PERCENT     Per-filesystem limit (default 80)
   --log FILE               Log path (default ~/SysTrack.log)
+  --install-cron           Install or update the twice-daily cron job
+  --remove-cron            Remove the managed cron job
   -h, --help               Show this help
 
-Exit codes: 0 report complete, 1 metric or log failure, 2 usage error,
-            3 mail handoff failed.
+Exit codes: 0 complete, 1 metric or log failure, 2 usage error,
+            3 mail handoff failed, 4 cron update failed.
 EOF
 }
 
@@ -23,8 +27,7 @@ error() {
 }
 
 valid_limit() {
-    [[ $1 =~ ^([0-9]{1,2}|100)(\.[0-9]{1,2})?$ ]] &&
-        awk -v value="$1" 'BEGIN { exit !(value <= 100) }'
+    [[ $1 =~ ^([0-9]{1,2}(\.[0-9]{1,2})?|100(\.0{1,2})?)$ ]]
 }
 
 valid_email() {
@@ -222,9 +225,75 @@ run_report() {
     return "$status"
 }
 
+cron_entry() {
+    local argument arguments='' shell_command
+    for argument in "$@"; do
+        # Cron treats raw percent signs as line breaks. Encode them for Bash.
+        argument=${argument//\\/\\\\}
+        argument=${argument//\'/\\\'}
+        argument=${argument//%/\\x25}
+        argument=${argument//$'\n'/\\n}
+        argument=${argument//$'\r'/\\r}
+        arguments+=" \$'$argument'"
+    done
+    shell_command="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; exec /bin/bash$arguments > /dev/null"
+    # Quote the entire Bash command for cron's default shell.
+    shell_command=${shell_command//\'/\'\\\'\'}
+    printf "0 */12 * * * /bin/bash -c '%s' # SysTrack managed\n" "$shell_command"
+}
+
+manage_cron() (
+    local mode=$1 entry=$2 lock_file=$HOME/.systrack-cron.lock lock_fd
+    local work current updated diagnostic status line
+    umask 077
+
+    regular_or_missing "$lock_file" || return 1
+    exec {lock_fd}>> "$lock_file" || return 1
+    flock -x -w 10 "$lock_fd" || return 1
+
+    work=$(mktemp -d) || return 1
+    trap 'rm -f -- "$work/current" "$work/updated" "$work/error"; rmdir -- "$work"' EXIT
+    current=$work/current
+    updated=$work/updated
+    if crontab -l > "$current" 2> "$work/error"; then
+        :
+    else
+        status=$?
+        diagnostic=$(< "$work/error")
+        if [[ $status != 1 || -s $current || $diagnostic != 'no crontab for '* ]]; then
+            error "Could not read crontab: $diagnostic"
+            return 1
+        fi
+    fi
+
+    {
+        while IFS= read -r line || [[ -n $line ]]; do
+            if [[ $line =~ ^[[:space:]]*[^#[:space:]] && $line == *' # SysTrack managed' ]]; then
+                continue
+            fi
+            printf '%s\n' "$line" || return 1
+        done < "$current"
+        if [[ $mode == install ]]; then
+            printf '%s\n' "$entry" || return 1
+        fi
+    } > "$updated" || return 1
+
+    if ! cmp -s -- "$current" "$updated"; then
+        crontab "$updated" || return 1
+    fi
+)
+
+require_commands() {
+    local tool
+    for tool in "$@"; do
+        if ! command -v "$tool" > /dev/null; then error "Required command missing: $tool"; return 1; fi
+    done
+}
+
 main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
-    local option tool
+    local option mode=report settings=0 script_path entry='' log_directory
+    local -a cron_options
     export LC_ALL=C
     set -o pipefail
 
@@ -232,6 +301,10 @@ main() {
         option=$1
         case $option in
             -h|--help) usage; return ;;
+            --install-cron|--remove-cron)
+                if [[ $mode != report ]]; then error 'Choose one cron action'; return 2; fi
+                if [[ $option == --install-cron ]]; then mode=install; else mode=remove; fi
+                shift ;;
             --email|--cpu-limit|--ram-limit|--disk-limit|--log)
                 if (($# < 2)) || [[ -z $2 ]]; then error "Missing value for $option"; return 2; fi
                 case $option in
@@ -247,18 +320,53 @@ main() {
                             --disk-limit) disk_limit=$2 ;;
                         esac ;;
                 esac
+                ((settings += 1))
                 shift 2 ;;
             *) error "Unknown option: $option"; return 2 ;;
         esac
     done
 
-    if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
-    for tool in awk date df flock ip mv sleep stat; do
-        if ! command -v "$tool" > /dev/null; then error "Required command missing: $tool"; return 1; fi
-    done
-    if [[ -n $email ]] && ! command -v mail > /dev/null; then
-        error 'Mail command required with --email'
-        return 3
+    if [[ $mode == remove && $settings != 0 ]]; then
+        error '--remove-cron takes no report options'
+        return 2
+    fi
+    if [[ $mode != remove ]]; then
+        if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
+        require_commands awk date df flock ip mv sleep stat || return 1
+        if [[ -n $email ]] && ! command -v mail > /dev/null; then
+            error 'Mail command required with --email'
+            return 3
+        fi
+    fi
+
+    if [[ $mode != report ]]; then
+        if [[ -z ${HOME:-} ]]; then error 'Set HOME to manage cron'; return 2; fi
+        require_commands cmp crontab flock mktemp rm rmdir || return 4
+        if [[ $mode == install ]]; then
+            require_commands realpath || return 4
+            if [[ ! -x /bin/bash ]] ||
+                ! IFS= read -r -d '' script_path < <(realpath -ez -- "${BASH_SOURCE[0]}"); then
+                error 'Could not resolve the script path for cron'
+                return 4
+            fi
+            if [[ $log_file != /* ]]; then log_file=$PWD/$log_file; fi
+            log_directory=${log_file%/*}
+            if [[ ! -d ${log_directory:-/} || ! -w ${log_directory:-/} ]] ||
+                ! regular_or_missing "$log_file" || ! regular_or_missing "$log_file.lock"; then
+                error "Invalid log path for cron: $log_file"
+                return 4
+            fi
+            cron_options=(--cpu-limit "$cpu_limit" --ram-limit "$ram_limit" --disk-limit "$disk_limit" --log "$log_file")
+            if [[ -n $email ]]; then cron_options+=(--email "$email"); fi
+            entry=$(cron_entry "$script_path" "${cron_options[@]}") || return 4
+        fi
+        if ! manage_cron "$mode" "$entry"; then error 'Could not update crontab'; return 4; fi
+        if [[ $mode == install ]]; then
+            printf 'SysTrack cron job set for midnight and noon.\n'
+        else
+            printf 'SysTrack cron job absent.\n'
+        fi
+        return
     fi
     run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file"
 }
