@@ -2,8 +2,12 @@ name: Debian release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*.*.*'
+    paths:
+      - '.github/workflows/release.yml'
 
 permissions:
   contents: read
@@ -15,6 +19,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -22,17 +28,37 @@ jobs:
       - name: Verify package install, upgrade, and removal
         run: sudo bash tests/package-live.sh --system
       - name: Build package and checksum
+        id: package
         run: |
-          export SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          version=${GITHUB_REF_NAME#v}
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          version=0.0.0
+          if [[ $GITHUB_REF_TYPE == tag ]]; then version=${GITHUB_REF_NAME#v}; fi
           bash packaging/build-deb.sh "$version" dist
           cd dist
           package=systrack_${version}_all.deb
           sha256sum "$package" > "$package.sha256"
           sha256sum --check "$package.sha256"
+          printf 'path=dist/%s\n' "$package" >> "$GITHUB_OUTPUT"
+      - name: Attest the built package
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ steps.package.outputs.path }}
+      - name: Verify build attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE: ${{ steps.package.outputs.path }}
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp -- "$BUNDLE" "$PACKAGE.bundle.jsonl"
+          gh attestation verify "$PACKAGE" --bundle "$PACKAGE.bundle.jsonl" \
+            --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release.yml" \
+            --source-ref "$GITHUB_REF" --source-digest "$(git rev-parse HEAD)"
       - name: Publish the tagged release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" --verify-tag \
-            --title "SysTrack $GITHUB_REF_NAME" --generate-notes dist/*.deb dist/*.sha256
+            --title "SysTrack $GITHUB_REF_NAME" --generate-notes dist/*.deb dist/*.sha256 dist/*.bundle.jsonl

@@ -29,6 +29,22 @@ The [daemon test](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/cron-
 
 The compatibility matrix runs the Linux suite and Debian package lifecycle on Debian 13 and Ubuntu 24.04, each on native x86-64 and ARM64 runners. The Ubuntu host job also checks the cron daemon and Prometheus rules.
 
+## Package provenance
+
+Tagged releases publish a checksum and a Sigstore bundle alongside the Debian package. The release workflow verifies the signature, source commit, tag, and signing workflow before uploading the files. Changes to the release workflow run the same verification on a test package and skip the public release step.
+
+Verify a downloaded package and its adjacent bundle with the GitHub CLI.
+
+```bash
+package=systrack_1.1.0_all.deb
+gh attestation verify "$package" --bundle "$package.bundle.jsonl" \
+    --repo Ilia-Shakeri/SysTrack \
+    --signer-workflow Ilia-Shakeri/SysTrack/.github/workflows/release.yml \
+    --source-ref refs/tags/v1.1.0
+```
+
+[Attestation verification reference](https://cli.github.com/manual/gh_attestation_verify)
+
 The [SMTP test](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/test_smtp.py) runs SysTrack through a test mail adapter and delivers the resulting message to an inbox bound to loopback. It checks the envelope recipient, subject, and disk alert body. External mail providers and abrupt disk failure during an append remain unverified.
 
 [Return to the README](../README.md) · [Upgrade history](ROADMAP.md)
