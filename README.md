@@ -12,15 +12,17 @@ SysTrack is a Bash script designed for monitoring system resources such as CPU, 
 - **Scheduled Execution**: Sets up a cron job to run the script every 12 hours.
 
 ## Requirements
-- Bash shell
-- `bc` command for arithmetic calculations
-- `mail` command for sending email alerts
-- `crontab` command for scheduling tasks
+
+Run on Linux with Bash, GNU coreutils, procps (`top`, `free`, `uptime`), iproute2 (`ip`), `bc`, a configured `mail` command, and `crontab`.
 
 ## Installation
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/Ilia-Shakeri/SysTrack.git
-   cd SysTrack
-   chmod +x SysTrack.sh
-   ./SysTrack.sh
+
+```bash
+git clone https://github.com/Ilia-Shakeri/SysTrack.git
+cd SysTrack
+./SysTrack.sh
+```
+
+The current script prompts for email, writes `~/SysTrack.log`, and adds a cron entry on each run. Use `bash tests/check.sh` for a syntax check that leaves your log and crontab alone.
+
+See [the upgrade roadmap](docs/ROADMAP.md) for planned changes and test results.
