@@ -29,3 +29,31 @@ jobs:
         run: sudo bash tests/cron-live.sh
       - name: Test Debian package lifecycle
         run: sudo bash tests/package-live.sh --system
+
+  compatibility:
+    name: ${{ matrix.distribution }} on ${{ matrix.host.arch }}
+    runs-on: ${{ matrix.host.runner }}
+    container: ${{ matrix.distribution }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        distribution: ['debian:13-slim', 'ubuntu:24.04']
+        host:
+          - {runner: ubuntu-24.04, arch: amd64}
+          - {runner: ubuntu-24.04-arm, arch: arm64}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Linux test tools
+        run: |
+          test "$(dpkg --print-architecture)" = "${{ matrix.host.arch }}"
+          apt-get update -qq
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            cron iproute2 mawk python3 shellcheck util-linux
+      - run: bash tests/check.sh
+      - run: bash tests/package-live.sh --system

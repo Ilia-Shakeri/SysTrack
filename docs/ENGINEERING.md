@@ -27,6 +27,8 @@ The [local test suite](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/
 
 The [daemon test](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/cron-live.sh) creates a temporary user on the Ubuntu runner, installs the job twice, shortens the schedule for the test, waits for the report, and verifies that removal preserves the user's unrelated job. See the [GitHub Actions workflow](https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml).
 
+The compatibility matrix runs the Linux suite and Debian package lifecycle on Debian 13 and Ubuntu 24.04, each on native x86-64 and ARM64 runners. The Ubuntu host job also checks the cron daemon and Prometheus rules.
+
 The [SMTP test](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/test_smtp.py) runs SysTrack through a test mail adapter and delivers the resulting message to an inbox bound to loopback. It checks the envelope recipient, subject, and disk alert body. External mail providers and abrupt disk failure during an append remain unverified.
 
 [Return to the README](../README.md) · [Upgrade history](ROADMAP.md)
