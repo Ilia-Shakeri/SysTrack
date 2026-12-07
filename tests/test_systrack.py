@@ -41,7 +41,7 @@ class SysTrackTests(unittest.TestCase):
         self.environment = {**os.environ, "HOME": directory.name, "LC_ALL": "C"}
 
     def run_script(self, *arguments):
-        return self.invoke("bash", str(SCRIPT), *map(str, arguments))
+        return self.invoke(str(SCRIPT), *map(str, arguments))
 
     def run_functions(self, commands, *arguments):
         return self.invoke(
@@ -351,6 +351,22 @@ class SysTrackTests(unittest.TestCase):
         current = (self.directory / "crontab").read_text()
         self.assertIn("0 */12 * * *", current)
         self.assertIn(str(self.directory / "SysTrack.log"), current)
+
+    def test_cron_rejects_mail_only_on_interactive_path(self):
+        self.environment["PATH"] = str(self.directory) + ":" + self.environment["PATH"]
+        result = self.run_functions(CRONTAB_FIXTURE + """
+            command() {
+                if [[ $1 == -v && $2 == mail ]]; then
+                    [[ $PATH == "$HOME:"* ]]
+                else
+                    builtin command "$@"
+                fi
+            }
+            main --install-cron --email user@example.org
+        """)
+        self.assertEqual(result.returncode, 3, result)
+        self.assertIn("standard system path", result.stderr)
+        self.assertFalse((self.directory / "crontab").exists())
 
 
 if __name__ == "__main__":

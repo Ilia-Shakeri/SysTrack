@@ -46,7 +46,7 @@ crontab -l
 ./SysTrack.sh --remove-cron
 ```
 
-Omit `--email` to schedule reports without email. Installation saves the supplied settings and absolute paths in one marked cron entry at the top of the crontab, where the job uses the daemon's default shell. Run the install command again to update settings or after moving the script. Removal deletes that marked entry. Normal report runs leave the crontab alone. Let an install or removal finish before editing the same crontab by hand.
+Omit `--email` to schedule reports without email. Scheduled jobs find their tools in standard system directories such as `/usr/bin` and `/usr/local/bin`. Installation checks those paths and saves the settings in one marked entry at the top of the crontab, where the job uses the daemon's default shell. Run the install command again to update settings or after moving the script. Removal deletes that marked entry. Normal report runs leave the crontab alone. Let an install or removal finish before editing the same crontab by hand.
 
 When upgrading from the original script, use `crontab -e` to remove any old unmarked lines you recognize, such as `0 */12 * * * /home/yourname/SysTrack.sh`. The managed installer preserves unmarked entries.
 

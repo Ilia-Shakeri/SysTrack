@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 
+readonly CRON_PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
 usage() {
     cat <<'EOF'
 Usage: SysTrack.sh [options]
@@ -263,7 +265,7 @@ cron_entry() {
         argument=${argument//$'\r'/\\r}
         arguments+=" \$'$argument'"
     done
-    shell_command="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; export PATH; exec /bin/bash$arguments > /dev/null"
+    shell_command="PATH=$CRON_PATH; export PATH; exec /bin/bash$arguments > /dev/null"
     # Quote the entire Bash command for cron's default shell.
     shell_command=${shell_command//\'/\'\\\'\'}
     printf "0 */12 * * * /bin/bash -c '%s' # SysTrack managed\n" "$shell_command"
@@ -322,6 +324,7 @@ require_commands() {
 main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local option mode=report settings=0 script_path entry='' log_directory
+    local report_path=$PATH
     local -a cron_options
     export LC_ALL=C
     set -o pipefail
@@ -361,15 +364,16 @@ main() {
     fi
     if [[ $mode != remove ]]; then
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
-        require_commands awk date df flock ip mv sleep stat || return 1
+        if [[ $mode == install ]]; then report_path=$CRON_PATH; fi
+        PATH=$report_path require_commands awk date df flock ip mv sleep stat || return 1
     fi
 
     if [[ $mode != report ]]; then
         if [[ -z ${HOME:-} ]]; then error 'Set HOME to manage cron'; return 2; fi
         require_commands cmp crontab flock mktemp rm rmdir || return 4
         if [[ $mode == install ]]; then
-            if [[ -n $email ]] && ! command -v mail > /dev/null; then
-                error 'Mail command required with --email'
+            if [[ -n $email ]] && ! PATH=$CRON_PATH command -v mail > /dev/null; then
+                error 'Mail command must be on the standard system path for cron'
                 return 3
             fi
             require_commands realpath || return 4
@@ -380,7 +384,7 @@ main() {
             fi
             if [[ $log_file != /* ]]; then log_file=$PWD/$log_file; fi
             log_directory=${log_file%/*}
-            if [[ ! -d ${log_directory:-/} || ! -w ${log_directory:-/} ]] ||
+            if [[ ! -d ${log_directory:-/} || ! -w ${log_directory:-/} || ! -x ${log_directory:-/} ]] ||
                 ! regular_or_missing "$log_file" || ! regular_or_missing "$log_file.lock"; then
                 error "Invalid log path for cron: $log_file"
                 return 4
