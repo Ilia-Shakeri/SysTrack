@@ -77,8 +77,12 @@ The README now includes the SysTrack mark, an example from a live Linux run, and
 | 7 | Optional systemd service and timer | Unit verification and a real user timer run in `b7c6bb0`. |
 | 8 | Prometheus textfile and Grafana dashboard | Textfile tests in `a46e926`, plus a local Node Exporter scrape, Grafana import, and live query. |
 | 9 | Debian package and release workflow | Real package install, upgrade, and removal in `666ed96`. |
-| 10 | [45-second demo](DEMO.md) and version 1.0.0 | Terminal capture, inbox receipt, and final Linux checks. |
+| 10 | First packaged release | Terminal capture, inbox receipt, and final Linux checks for [v1.0.0](https://github.com/Ilia-Shakeri/SysTrack/releases/tag/v1.0.0). |
 
 Each step ran the Linux gates and was pushed as its own commit.
 
 The final review scored **96/100** for the tested Linux scope. Tests verified mail delivery through a loopback inbox. Delivery through external mail providers and writes interrupted by a disk failure remain unverified.
+
+## Version 1.0.1
+
+Actual Whiptail screenshots from an isolated Ubuntu container replace the old recording and sample report. The release package uses the same screenshots as the README. Git ignores local reports, databases, environment files, and raw terminal recordings.

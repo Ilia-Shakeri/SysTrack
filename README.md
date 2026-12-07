@@ -9,6 +9,8 @@
 
 SysTrack measures CPU, memory, disk usage, network traffic, and uptime. Each run prints one report and saves it to a rotating log. Add thresholds, email alerts, or a twice-daily cron job as needed. Normal runs need no setup beyond the Linux tools listed below.
 
+![SysTrack Whiptail menu with actions for reports, settings, and cron](assets/terminal-menu.png)
+
 ## Quick start
 
 Use Linux with Bash, GNU coreutils, awk, iproute2 (`ip`), util-linux (`flock`), and readable `/proc` and `/sys`.
@@ -21,11 +23,11 @@ cd SysTrack
 
 Reports go to the terminal and `~/SysTrack.log`.
 
-On Debian or Ubuntu, [releases](https://github.com/Ilia-Shakeri/SysTrack/releases) include a `.deb` and its SHA-256 checksum. In the download folder, verify the checksum and install the package.
+On Debian or Ubuntu, grab the `.deb` and its SHA-256 checksum from the [latest release](https://github.com/Ilia-Shakeri/SysTrack/releases/latest). In the download folder, verify the checksum and install the package.
 
 ```bash
-sha256sum --check systrack_1.0.0_all.deb.sha256
-sudo apt install ./systrack_1.0.0_all.deb
+sha256sum --check systrack_1.0.1_all.deb.sha256
+sudo apt install ./systrack_1.0.1_all.deb
 systrack --version
 systrack
 ```
@@ -34,23 +36,14 @@ Use the filenames for the version you downloaded. Package installation makes the
 
 For an interactive terminal menu, install Whiptail and run `./SysTrack.sh --menu`. The menu can run reports, open the latest report, edit and save settings, and manage the same cron job as the CLI.
 
-## 45-second demo
+<details>
+<summary>View a live resource report</summary>
 
-![SysTrack terminal demo showing the Whiptail menu, a live Linux report, and a disk alert delivered to a local SMTP inbox](assets/systrack-demo.gif)
+![SysTrack report viewer showing CPU, RAM, disk usage, network status, and uptime](assets/resource-report.png)
 
-[Read the demo transcript or repeat the capture](docs/DEMO.md).
+Both screenshots show SysTrack running in a disposable Ubuntu container with networking disabled.
 
-Sample report from a Linux run (excerpt)
-
-```text
-SysTrack report 2026-12-07T08:09:07Z
-CPU Usage: 8.13%
-RAM Usage: 21.79%
-Disk Usage (KiB):
-  /: 4% (39030704 / 1055762868)
-Network Usage: eth0, received 2.95 MiB, sent 0.06 MiB (cumulative)
-Uptime: 2d 00h 48m 30s
-```
+</details>
 
 ## Configure a run
 
@@ -169,6 +162,8 @@ Partial reports keep available readings. If collection or logging fails alongsid
 ## How it was built and tested
 
 SysTrack started as an early programming project. Its next iteration focused on unattended runs, reliable alerts, and safe updates to logs and cron. The [engineering notes](docs/ENGINEERING.md) explain those choices. The [upgrade roadmap](docs/ROADMAP.md) records the work and acceptance checks.
+
+Run the checks from a source checkout.
 
 ```bash
 bash tests/check.sh

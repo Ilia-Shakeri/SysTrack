@@ -99,6 +99,3 @@ with smtplib.SMTP("127.0.0.1", int(os.environ["TEST_SMTP_PORT"]), timeout=5) as 
                     message.get_content().strip(),
                     "Disk usage for /archive is 90% and exceeds 80%.",
                 )
-                if os.environ.get("SYSTRACK_DEMO") == "1":
-                    print("\nReceived:", message["Subject"])
-                    print(message.get_content().strip())

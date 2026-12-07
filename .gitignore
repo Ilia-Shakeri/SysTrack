@@ -1,1 +1,16 @@
 /dist/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+*.log
+*.log.*
+*.log_*.bak
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.cast
+*.prom

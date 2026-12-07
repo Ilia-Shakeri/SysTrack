@@ -1,6 +1,6 @@
 # SysTrack engineering notes
 
-SysTrack runs one report per invocation. Its [Bash entry point](../SysTrack.sh) validates options, collects Linux metrics, checks thresholds, hands off alerts, and writes the report to the log and terminal. The same entry point handles explicit cron setup and removal.
+SysTrack runs one report per invocation. Its [Bash entry point](https://github.com/Ilia-Shakeri/SysTrack/blob/main/SysTrack.sh) validates options, collects Linux metrics, checks thresholds, hands off alerts, and writes the report to the log and terminal. The same entry point handles explicit cron setup and removal.
 
 ## Metric sources
 
@@ -22,11 +22,11 @@ Disk reporting skips tmpfs, devtmpfs, squashfs, and iso9660. A system with no de
 
 ## Verification
 
-The [local test suite](../tests/test_systrack.py) covers live Linux metrics, malformed and partial inputs, thresholds, mail failures, simultaneous log writes, archive retention, and scheduler errors. Run the suite and ShellCheck with `bash tests/check.sh`.
+The [local test suite](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/test_systrack.py) covers live Linux metrics, malformed and partial inputs, thresholds, mail failures, simultaneous log writes, archive retention, and scheduler errors. In a source checkout, run the suite and ShellCheck with `bash tests/check.sh`.
 
-The [daemon test](../tests/cron-live.sh) creates a temporary user on the Ubuntu runner, installs the job twice, shortens the schedule for the test, waits for the report, and verifies that removal preserves the user's unrelated job. See the [GitHub Actions workflow](https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml).
+The [daemon test](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/cron-live.sh) creates a temporary user on the Ubuntu runner, installs the job twice, shortens the schedule for the test, waits for the report, and verifies that removal preserves the user's unrelated job. See the [GitHub Actions workflow](https://github.com/Ilia-Shakeri/SysTrack/actions/workflows/checks.yml).
 
-The [SMTP test](../tests/test_smtp.py) runs SysTrack through a test mail adapter and delivers the resulting message to an inbox bound to loopback. It checks the envelope recipient, subject, and disk alert body. External mail providers and abrupt disk failure during an append remain unverified.
+The [SMTP test](https://github.com/Ilia-Shakeri/SysTrack/blob/main/tests/test_smtp.py) runs SysTrack through a test mail adapter and delivers the resulting message to an inbox bound to loopback. It checks the envelope recipient, subject, and disk alert body. External mail providers and abrupt disk failure during an append remain unverified.
 
 [Return to the README](../README.md) · [Upgrade history](ROADMAP.md)
 

@@ -27,7 +27,7 @@ Version: $version
 Section: admin
 Priority: optional
 Architecture: all
-Maintainer: Ilia Shakeri <Ilia-Shakeri@users.noreply.github.com>
+Maintainer: Ilia Shakeri <174327705+Ilia-Shakeri@users.noreply.github.com>
 Depends: bash, coreutils, awk, iproute2, util-linux, python3 (>= 3.9)
 Recommends: whiptail
 Suggests: cron, mailx, prometheus-node-exporter
@@ -44,9 +44,8 @@ install -m 0644 -- "$repo/systemd/systrack.service" "$repo/systemd/systrack.time
 install -m 0644 -- "$repo/LICENSE" "$docs/copyright"
 install -m 0644 -- "$repo/README.md" "$repo/LICENSE" "$docs/"
 install -m 0644 -- "$repo/docs/ENGINEERING.md" "$repo/docs/ROADMAP.md" "$docs/docs/"
-install -m 0644 -- "$repo/docs/DEMO.md" "$docs/docs/"
 install -m 0644 -- "$repo/assets/systrack.svg" "$docs/assets/"
-install -m 0644 -- "$repo/assets/systrack-demo.gif" "$docs/assets/"
+install -m 0644 -- "$repo/assets/terminal-menu.png" "$repo/assets/resource-report.png" "$docs/assets/"
 install -m 0644 -- "$repo/observability/grafana-dashboard.json" "$docs/observability/"
 chmod 0644 -- "$stage/DEBIAN/control" "$app/VERSION"
 package=$destination/systrack_${version}_all.deb
