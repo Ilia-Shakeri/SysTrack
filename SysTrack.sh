@@ -22,6 +22,8 @@ Print one Linux resource report and append it to the log.
   --format text|json       Choose the terminal output format
   --history-db FILE        Store each report in a SQLite file
   --history                Summarize the last 24 hours in that file
+  --alert-state FILE       Track repeat alerts and recovery in a SQLite file
+  --alert-cooldown SEC     Wait before repeating an alert (default 3600)
   --install-cron           Install or update the twice-daily cron job
   --remove-cron            Remove the managed cron job
   --menu                   Open the Whiptail terminal menu
@@ -205,16 +207,22 @@ run_data() {
 
 run_report() {
     local email=$1 cpu_limit=$2 ram_limit=$3 disk_limit=$4 log_file=$5
-    local format=${6:-text} history_db=${7:-} timestamp cpu ram disks usage total used mount report json
+    local format=${6:-text} history_db=${7:-} alert_state=${8:-} cooldown=${9:-3600}
+    local timestamp cpu ram disks usage total used mount report json alarm
     local network interface='' rx='' tx='' uptime disk_complete=1 network_state=ok
     local metric_status=0 mail_status=0 mail_result=disabled log_written=1 exit_code
-    local -a lines alerts=()
+    local -a lines alerts=() observations=()
     timestamp=$(date -u '+%Y-%m-%dT%H:%M:%SZ') || return 1
     lines=("SysTrack report $timestamp")
 
     if cpu=$(collect_cpu /proc/stat); then
         lines+=("CPU Usage: $cpu%")
-        if is_over "$cpu" "$cpu_limit"; then alerts+=("CPU usage $cpu% exceeds $cpu_limit%."); fi
+        alarm=''
+        if is_over "$cpu" "$cpu_limit"; then
+            alarm="CPU usage $cpu% exceeds $cpu_limit%."
+            alerts+=("$alarm")
+        fi
+        observations+=('CPU usage' "$alarm")
     else
         cpu=''
         lines+=('CPU Usage: Unavailable')
@@ -223,7 +231,12 @@ run_report() {
 
     if ram=$(collect_ram /proc/meminfo); then
         lines+=("RAM Usage: $ram%")
-        if is_over "$ram" "$ram_limit"; then alerts+=("RAM usage $ram% exceeds $ram_limit%."); fi
+        alarm=''
+        if is_over "$ram" "$ram_limit"; then
+            alarm="RAM usage $ram% exceeds $ram_limit%."
+            alerts+=("$alarm")
+        fi
+        observations+=('RAM usage' "$alarm")
     else
         ram=''
         lines+=('RAM Usage: Unavailable')
@@ -239,7 +252,12 @@ run_report() {
     if [[ -n $disks ]]; then
         while IFS=$'\t' read -r usage total used mount; do
             lines+=("  $mount: $usage ($used / $total)")
-            if is_over "$usage" "$disk_limit"; then alerts+=("Disk usage for $mount is $usage and exceeds $disk_limit%."); fi
+            alarm=''
+            if is_over "$usage" "$disk_limit"; then
+                alarm="Disk usage for $mount is $usage and exceeds $disk_limit%."
+                alerts+=("$alarm")
+            fi
+            observations+=("Disk usage for $mount" "$alarm")
         done <<< "$disks"
     fi
 
@@ -268,10 +286,22 @@ run_report() {
         lines+=('Alert mail unavailable: required mail command missing.')
         mail_result=unavailable
         mail_status=3
+    elif [[ -n $alert_state ]]; then
+        if mail_result=$(printf '%s\0' "$timestamp" "${observations[@]}" |
+            run_data alerts "$alert_state" "$email" "$cooldown"); then
+            case $mail_result in
+                accepted) lines+=('Alert or recovery accepted by local mail command.') ;;
+                cooldown) lines+=('Repeat alert suppressed by cooldown.') ;;
+            esac
+        else
+            lines+=('Stateful alert handoff failed.')
+            mail_result=failed
+            mail_status=3
+        fi
     elif ((${#alerts[@]})); then
         if [[ -z $email ]]; then
             lines+=('Alert email disabled.')
-        elif printf '%s\n' "${alerts[@]}" | mail -s 'SysTrack resource alert' "$email"; then
+        elif printf '%s\n' "${alerts[@]}" | mail -s 'SysTrack resource alert' "$email" >&2; then
             lines+=('Alert accepted by local mail command.')
             mail_result=accepted
         else
@@ -495,6 +525,7 @@ main() {
     local email='' cpu_limit=80 ram_limit=80 disk_limit=80 log_file=${HOME:+$HOME/SysTrack.log}
     local config_root=${XDG_CONFIG_HOME:-${HOME:+$HOME/.config}} config_file config_explicit=0
     local option key mode=report settings=0 script_path entry='' log_directory format=text history_db=''
+    local alert_state='' cooldown=3600 cooldown_set=0
     local report_path=$PATH
     local -a cron_options
     local -A saved=() overrides=()
@@ -532,6 +563,20 @@ main() {
             --history-db)
                 if (($# < 2)) || [[ -z $2 ]]; then error 'Missing file for --history-db'; return 2; fi
                 history_db=$2
+                shift 2 ;;
+            --alert-state)
+                if (($# < 2)) || [[ -z $2 ]]; then error 'Missing file for --alert-state'; return 2; fi
+                alert_state=$2
+                ((settings += 1))
+                shift 2 ;;
+            --alert-cooldown)
+                if [[ ! ${2:-} =~ ^(0|[1-9][0-9]{0,5})$ ]] || (( $2 > 604800 )); then
+                    error '--alert-cooldown requires seconds from 0 to 604800'
+                    return 2
+                fi
+                cooldown=$2
+                cooldown_set=1
+                ((settings += 1))
                 shift 2 ;;
             --email|--cpu-limit|--ram-limit|--disk-limit|--log)
                 key=${option#--}
@@ -572,8 +617,16 @@ main() {
     disk_limit=${saved[disk-limit]-80}
     log_file=${saved[log]-$log_file}
 
+    if [[ -n $alert_state && -z $email || -z $alert_state && $cooldown_set == 1 ]]; then
+        error '--alert-state requires email and --alert-cooldown requires --alert-state'
+        return 2
+    fi
+
     if [[ $mode == menu ]]; then
-        if [[ $format != text || -n $history_db ]]; then error '--menu uses text reports with no history option'; return 2; fi
+        if [[ $format != text || -n $history_db || -n $alert_state ]]; then
+            error '--menu uses standard text reports'
+            return 2
+        fi
         if [[ ! -t 0 || ! -t 2 ]]; then error '--menu requires a terminal'; return 2; fi
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         require_commands awk dirname mkdir mktemp mv rm rmdir whiptail || return 1
@@ -584,7 +637,7 @@ main() {
         if [[ -z $log_file ]]; then error 'Set HOME or supply --log FILE'; return 2; fi
         if [[ $mode == install ]]; then report_path=$CRON_PATH; fi
         PATH=$report_path require_commands awk date df flock ip mv sleep stat || return 1
-        if [[ $format == json || -n $history_db ]]; then
+        if [[ $format == json || -n $history_db || -n $alert_state ]]; then
             PATH=$report_path require_commands python3 realpath || return 1
         fi
     fi
@@ -616,6 +669,10 @@ main() {
                 if [[ $history_db != /* ]]; then history_db=$PWD/$history_db; fi
                 cron_options+=(--history-db "$history_db")
             fi
+            if [[ -n $alert_state ]]; then
+                if [[ $alert_state != /* ]]; then alert_state=$PWD/$alert_state; fi
+                cron_options+=(--alert-state "$alert_state" --alert-cooldown "$cooldown")
+            fi
             if [[ -n $email ]]; then cron_options+=(--email "$email"); fi
             entry=$(cron_entry "$script_path" "${cron_options[@]}") || return 4
         fi
@@ -627,7 +684,7 @@ main() {
         fi
         return
     fi
-    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format" "$history_db"
+    run_report "$email" "$cpu_limit" "$ram_limit" "$disk_limit" "$log_file" "$format" "$history_db" "$alert_state" "$cooldown"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then

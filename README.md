@@ -74,6 +74,12 @@ The optional `log` setting accepts a path. Use an absolute path to share a confi
 
 Replace the example address and configure a local `mail` command that supports `-s`. The script records whether that command accepts the alert. Inbox delivery depends on your mail system.
 
+To suppress repeat mail and get one recovery notice per metric, supply a SQLite state file and an optional cooldown in seconds. The default is 3600 seconds. A failed reading keeps the prior alert state, and a failed mail handoff can be retried on the next run. Use the same recipient and state path with cron.
+
+```bash
+./SysTrack.sh --email ops@example.org --alert-state "$HOME/SysTrack-alerts.db" --alert-cooldown 1800
+```
+
 ### Schedule a report
 
 On Debian or Ubuntu with a running cron service, install the job for your user.

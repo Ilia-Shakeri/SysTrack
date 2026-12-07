@@ -5,15 +5,20 @@ import os
 from pathlib import Path
 import sqlite3
 import stat
+import subprocess
 import sys
+import time
+
+
+def read_fields(stream):
+    return stream.read().decode("utf-8", errors="replace").split("\0")[:-1]
 
 
 def read_snapshot(stream):
-    fields = stream.read().decode("utf-8", errors="replace").split("\0")[:-1]
     (
         timestamp, cpu, ram, disks, disk_complete, network_state, interface, rx, tx,
         uptime, cpu_limit, ram_limit, disk_limit, mail, log_written, exit_code, *alerts
-    ) = fields
+    ) = read_fields(stream)
     mounts = []
     for row in disks.split("\n") if disks else ():
         percent, total, used, mount = row.split("\t", 3)
@@ -105,17 +110,63 @@ def show_history(path):
             print(f"  {mount}: {percent}%")
 
 
+def send_stateful_alert(path, recipient, cooldown, stream):
+    check_database(path)
+    _, *fields = read_fields(stream)
+    observed = dict(zip(fields[::2], fields[1::2]))
+    now = int(time.time())
+    with sqlite3.connect(path, timeout=20) as connection:
+        # Keep concurrent reports from sending the same transition.
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute("""
+            CREATE TABLE IF NOT EXISTS active_alerts (
+                recipient TEXT NOT NULL, metric TEXT NOT NULL, sent_at INTEGER NOT NULL,
+                PRIMARY KEY (recipient, metric)
+            )
+        """)
+        previous = dict(connection.execute(
+            "SELECT metric, sent_at FROM active_alerts WHERE recipient = ?", (recipient,),
+        ))
+        due = {
+            metric: text for metric, text in observed.items()
+            if text and (metric not in previous or now - previous[metric] >= cooldown)
+        }
+        recovered = [metric for metric, text in observed.items() if not text and metric in previous]
+        messages = [*due.values(), *(f"{metric} has returned within its limit." for metric in recovered)]
+        if not messages:
+            return "cooldown" if any(observed.values()) else "not_needed"
+        subprocess.run(
+            ["mail", "-s", "SysTrack resource alert", recipient],
+            input="\n".join(messages) + "\n", text=True, stdout=sys.stderr,
+            timeout=15, check=True,
+        )
+        connection.executemany(
+            "INSERT OR REPLACE INTO active_alerts VALUES (?, ?, ?)",
+            [(recipient, metric, now) for metric in due],
+        )
+        connection.executemany(
+            "DELETE FROM active_alerts WHERE recipient = ? AND metric = ?",
+            [(recipient, metric) for metric in recovered],
+        )
+    return "accepted"
+
+
 def main():
     os.umask(0o077)
-    if len(sys.argv) != 3 or sys.argv[1] not in ("report", "history"):
-        sys.exit("Unknown SysTrack data action")
-    action, file = sys.argv[1:]
+    action, *arguments = sys.argv[1:]
     try:
+        if action == "alerts" and len(arguments) == 3:
+            file, recipient, cooldown = arguments
+            print(send_stateful_alert(Path(file), recipient, int(cooldown), sys.stdin.buffer))
+            return 0
+        if action not in ("report", "history") or len(arguments) != 1:
+            sys.exit("Unknown SysTrack data action")
+        (file,) = arguments
         if action == "history":
             show_history(Path(file))
             return 0
         snapshot = read_snapshot(sys.stdin.buffer)
-    except (OSError, ValueError, sqlite3.Error) as error:
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as error:
         sys.exit(f"SysTrack data: {error}")
 
     status = 0

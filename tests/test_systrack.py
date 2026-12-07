@@ -117,7 +117,7 @@ class SysTrackTests(unittest.TestCase):
             'run_report() { printf "%s\\n" "$@"; }; main --cpu-limit 91', cfg,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text", ""])
+        self.assertEqual(result.stdout.splitlines(), ["", "91", "84.25", "80", str(self.log), "text", "", "", "3600"])
         result = self.run_functions(
             'run_report() { printf "%s\\n" "$@"; }; main --config "$1" --no-config', cfg,
         )
@@ -260,6 +260,34 @@ class SysTrackTests(unittest.TestCase):
         result = self.run_script("--history", "--history-db", self.directory / "missing.db")
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertFalse((self.directory / "missing.db").exists())
+
+    def test_stateful_alert_cooldown_and_recovery(self):
+        mail = self.fixture("bin/mail", '#!/bin/sh\ncat >> "$HOME/delivered"\n')
+        mail.chmod(0o700)
+        self.environment["PATH"] = str(mail.parent) + ":" + self.environment["PATH"]
+        state = self.directory / "alerts.db"
+        for usage, expected_exit, mail_status in [
+            ("90", 0, "accepted"), ("90", 0, "cooldown"),
+            ("missing", 1, "not_needed"), ("80", 0, "accepted"), ("80", 0, "not_needed"),
+        ]:
+            with self.subTest(usage=usage, mail_status=mail_status):
+                result = self.run_functions("""
+                    disk_value=$3
+                    collect_cpu() { printf '10.00\\n'; }
+                    collect_ram() { printf '10.00\\n'; }
+                    network_fields() { :; }
+                    df() {
+                        [[ $disk_value != missing ]] || return 1
+                        printf '1K-blocks Used Use%% Mounted on\\n1000 900 %s%% /archive\\n' "$disk_value"
+                    }
+                    main --email test@example.org --log "$1" --alert-state "$2" --format json
+                """, self.log, state, usage)
+                self.assertEqual(result.returncode, expected_exit, result.stderr)
+                self.assertEqual(json.loads(result.stdout)["mail_status"], mail_status)
+        self.assertEqual((self.directory / "delivered").read_text().splitlines(), [
+            "Disk usage for /archive is 90% and exceeds 80%.",
+            "Disk usage for /archive has returned within its limit.",
+        ])
 
     def report_fixture(self, mail_result, disk_limit="80", cpu_failed=False, disk_result=":", output_format="text"):
         cpu_result = "return 1" if cpu_failed else "printf '80.00\\n'"
